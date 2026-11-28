@@ -88,6 +88,7 @@ export class DodoProvider extends BasePaymentProvider {
     const ts = Number(timestamp);
     if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
 
+    if (!this.credentials.webhookSecret) return false;
     const key = Buffer.from(this.credentials.webhookSecret.replace(/^whsec_/, ''), 'base64');
     const expected = createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest('base64');
     return signature
@@ -107,15 +108,15 @@ export class DodoProvider extends BasePaymentProvider {
 
   protected async doListWebhooks(): Promise<ProviderWebhook[]> {
     const webhooks: ProviderWebhook[] = [];
-    let startingAfter: string | undefined;
+    let iterator: string | undefined;
     for (;;) {
       const page = await this.request<{ data?: DodoWebhook[]; done?: boolean; iterator?: string }>(
         'GET',
-        `/webhooks?limit=100${startingAfter ? `&starting_after=${encodeURIComponent(startingAfter)}` : ''}`,
+        `/webhooks?limit=100${iterator ? `&iterator=${encodeURIComponent(iterator)}` : ''}`,
       );
       for (const w of page.data ?? []) webhooks.push(this.toProviderWebhook(w));
       if (page.done || !page.iterator || !page.data?.length) break;
-      startingAfter = page.iterator;
+      iterator = page.iterator;
     }
     return webhooks;
   }
