@@ -11,10 +11,10 @@ export const DODO_MANIFEST = defineManifest({
   features: {
     'credentials.verify': { supported: true },            // GET /products (list_products_handler)
     'webhook.verify': { supported: true },                // Standard Webhooks headers, HMAC-SHA256
-    'checkout.one_time': OFF,                             // Step 3 — POST /checkouts (create_session)
-    'checkout.custom_amount': OFF,                        // Step 3 — product_cart[].amount on a pay_what_you_want product
+    'checkout.one_time': { supported: true },             // POST /checkouts (create_session) with a one-time product
+    'checkout.custom_amount': { supported: true },        // product_cart[].amount on a pay_what_you_want product — below the product price → 422
     'checkout.client_confirmation': OFF,                  // return URL params (payment_id, status) are unsigned
-    'payment.read': OFF,                                  // Step 3 — GET /checkouts/{id} → payment_id + payment_status
+    'payment.read': { supported: true },                  // GET /checkouts/{id} → payment_id + payment_status (E2.3)
     'subscription_plan.create': OFF,                      // Step 4 — POST /products with recurring_price
     'subscription_plan.update': OFF,                      // Step 4 — PATCH /products/{id}
     'subscription_plan.disable': OFF,                     // Step 4 — DELETE /products/{id} = archive
