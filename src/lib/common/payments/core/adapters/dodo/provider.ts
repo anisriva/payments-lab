@@ -10,6 +10,10 @@ import type {
   PaymentEnvironment,
   PaymentStatusResult,
   ProviderWebhook,
+  SubscriptionCheckoutInput,
+  SubscriptionPlanInput,
+  SubscriptionStatus,
+  SubscriptionStatusResult,
   WebhookInput,
 } from '../../contracts/provider';
 import type { CheckoutStart } from '../../contracts/checkout';
@@ -175,6 +179,73 @@ export class DodoProvider extends BasePaymentProvider {
     return { status: 'pending' };
   }
 
+  // ── Subscription plans and subscriptions ──
+
+  protected async doCreateSubscriptionPlan(input: SubscriptionPlanInput): Promise<{ providerRef: string }> {
+    const product = await this.request<DodoProduct>('POST', '/products', {
+      name: input.name,
+      tax_category: 'saas',
+      price: {
+        type: 'recurring_price',
+        price: input.amount.amountMinor,
+        currency: input.amount.currency,
+        discount_bps: 0,
+        purchasing_power_parity: false,
+        payment_frequency_count: 1,
+        payment_frequency_interval: input.interval === 'monthly' ? 'Month' : 'Year',
+        subscription_period_count: 10,
+        subscription_period_interval: 'Year',
+        tax_inclusive: false,
+      },
+      metadata: { folio_kind: 'subscription_plan' },
+    });
+    return { providerRef: product.product_id };
+  }
+
+  protected async doUpdateSubscriptionPlan(
+    providerRef: string,
+    input: { name?: string; active?: boolean },
+  ): Promise<void> {
+    if (input.name) {
+      await this.request('PATCH', `/products/${providerRef}`, { name: input.name });
+    }
+    if (input.active === false) {
+      await this.request('DELETE', `/products/${providerRef}`); // archive — products can't be deleted
+    } else if (input.active === true) {
+      await this.request('POST', `/products/${providerRef}/unarchive`);
+    }
+  }
+
+  protected async doCreateSubscription(input: SubscriptionCheckoutInput): Promise<CheckoutStart> {
+    const session = await this.request<{ session_id: string; checkout_url: string }>('POST', '/checkouts', {
+      product_cart: [{ product_id: input.planRef, quantity: 1 }],
+      customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
+      return_url: input.returnUrl,
+      metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
+    });
+    // No providerRef — the real sub_ id only exists after payment; services adopt it from the
+    // first success event matched by our reference (IMPL-DODO §1.11). totalCycles is ignored:
+    // the term lives on the product (subscription_period_count/interval), set at plan creation.
+    return { instruction: { kind: 'redirect', url: session.checkout_url } };
+  }
+
+  protected async doGetSubscriptionStatus(providerRef: string): Promise<SubscriptionStatusResult> {
+    const sub = await this.request<{
+      status?: string;
+      previous_billing_date?: string;
+      next_billing_date?: string;
+    }>('GET', `/subscriptions/${providerRef}`);
+    const result: SubscriptionStatusResult = { status: mapSubscriptionStatus(sub.status) };
+    if (sub.previous_billing_date) result.currentPeriodStart = new Date(sub.previous_billing_date);
+    if (sub.next_billing_date) result.currentPeriodEnd = new Date(sub.next_billing_date);
+    return result;
+  }
+
+  protected async doCancelSubscription(providerRef: string, opts: { atPeriodEnd: boolean }): Promise<void> {
+    await this.request('PATCH', `/subscriptions/${providerRef}`,
+      opts.atPeriodEnd ? { cancel_at_next_billing_date: true } : { status: 'cancelled' });
+  }
+
   // ── Webhook management ──
 
   private toProviderWebhook(w: DodoWebhook): ProviderWebhook {
@@ -217,6 +288,24 @@ export class DodoProvider extends BasePaymentProvider {
 
   protected async doDeleteWebhook(id: string): Promise<void> {
     await this.request('DELETE', `/webhooks/${id}`);
+  }
+}
+
+function mapSubscriptionStatus(status?: string): SubscriptionStatus {
+  switch (status) {
+    case 'active':
+      return 'active';
+    case 'on_hold':
+    case 'past_due':
+    case 'paused':
+      return 'past_due';
+    case 'cancelled':
+    case 'failed':
+      return 'canceled';
+    case 'expired':
+      return 'completed';
+    default: // pending and anything new
+      return 'incomplete';
   }
 }
 
