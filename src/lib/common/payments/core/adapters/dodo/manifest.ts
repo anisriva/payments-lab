@@ -42,10 +42,10 @@ export const DODO_MANIFEST = defineManifest({
   facts: { merchantOfRecord: true },
   coverage: [
     {
-      receivers: ['IN'],
-      payers: '*', // narrowed per audience by the Providers-tab rule
+      receivers: { except: ['IN'] },
+      payers: '*',
       currencies: '*',
-      note: 'Merchant of record — Dodo adds and remits tax. Non-USD/EUR/GBP payments settle in USD.',
+      note: 'International payments — needs KYC and activation by Razorpay',
     },
   ],
   checkout: { kind: 'redirect' },

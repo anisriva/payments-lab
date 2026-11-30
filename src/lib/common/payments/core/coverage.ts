@@ -7,7 +7,9 @@ function countryMatches(match: CountryMatch, country: string): boolean {
 }
 
 function currencyMatches(match: CurrencyMatch, currency: string): boolean {
-  return match === '*' || match.includes(currency);
+  if (match === '*') return true;
+  if (Array.isArray(match)) return match.includes(currency);
+  return !match.except.includes(currency);
 }
 
 export interface CoverageResult {
@@ -41,7 +43,9 @@ export function countryAllowed(match: CountryMatch | string[] | '*', country: st
 }
 
 export function currencyAllowed(match: CurrencyMatch | string[] | '*', currency: string): boolean {
-  return match === '*' || match.includes(currency);
+  if (match === '*') return true;
+  if (Array.isArray(match)) return match.includes(currency);
+  return !match.except.includes(currency);
 }
 
 /** Every country/currency value that appears in at least one coverage lane. */
