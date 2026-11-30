@@ -11,7 +11,11 @@ export const countryMatchSchema = z.union([
   z.array(iso2).min(1),
   z.object({ except: z.array(iso2).min(1) }),
 ]);
-export const currencyMatchSchema = z.union([z.literal('*'), z.array(iso4217).min(1)]);
+export const currencyMatchSchema = z.union([
+  z.literal('*'),
+  z.array(iso4217).min(1),
+  z.object({ except: z.array(iso4217).min(1) }),
+]);
 
 export type CountryMatch = z.infer<typeof countryMatchSchema>;
 export type CurrencyMatch = z.infer<typeof currencyMatchSchema>;

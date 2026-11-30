@@ -26,18 +26,19 @@ function FieldToggleGroup({
   onChange: (v: string[]) => void;
   options: { value: string; label: string }[];
 }) {
+  const all = options.map((o) => o.value);
+  const selected = (value ?? []).includes(ANY) ? all : (value ?? []);
   return (
     <ToggleGroup
-      value={value ?? []}
-      onValueChange={(v) => {
-        // '*' is exclusive: selecting it clears the rest, selecting another clears it
-        if (v.includes(ANY) && !(value ?? []).includes(ANY)) onChange([ANY]);
-        else onChange(v.filter((x) => x !== ANY));
-      }}
+      multiple
+      value={selected}
+      onValueChange={(v) =>
+        // no Any option: '*' is only emitted when every option is selected
+        onChange(all.length > 0 && v.length === all.length ? [ANY] : v)
+      }
       variant="outline"
       spacing={1}
     >
-      <ToggleGroupItem value={ANY}>Any (*)</ToggleGroupItem>
       {options.map((o) => (
         <ToggleGroupItem key={o.value} value={o.value}>{o.label}</ToggleGroupItem>
       ))}
