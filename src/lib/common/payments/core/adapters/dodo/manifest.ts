@@ -15,9 +15,9 @@ export const DODO_MANIFEST = defineManifest({
     'checkout.custom_amount': { supported: true },        // product_cart[].amount on a pay_what_you_want product — below the product price → 422
     'checkout.client_confirmation': OFF,                  // return URL params (payment_id, status) are unsigned
     'payment.read': { supported: true },                  // GET /checkouts/{id} → payment_id + payment_status (E2.3)
-    'subscription_plan.create': OFF,                      // Step 4 — POST /products with recurring_price
-    'subscription_plan.update': OFF,                      // Step 4 — PATCH /products/{id}
-    'subscription_plan.disable': OFF,                     // Step 4 — DELETE /products/{id} = archive
+    'subscription_plan.create': { supported: true },      // POST /products with recurring_price
+    'subscription_plan.update': { supported: true },      // PATCH /products/{id}
+    'subscription_plan.disable': { supported: true },     // DELETE /products/{id} = archive (reversible via unarchive)
     'subscription_plan.delete': {
       supported: false,
       manual: {
@@ -25,10 +25,10 @@ export const DODO_MANIFEST = defineManifest({
         steps: ['Dodo archives products instead of deleting them. Folio stops offering the plan; the archived product stays in your Dodo dashboard.'],
       },
     },
-    'subscription.create': OFF,                           // Step 4 — POST /checkouts with a recurring product
-    'subscription.read': OFF,                             // Step 4 — GET /subscriptions/{subscription_id}
-    'subscription.cancel': OFF,                           // Step 4 — PATCH /subscriptions/{id} { status: 'cancelled' }
-    'subscription.cancel_at_period_end': OFF,             // Step 4 — PATCH /subscriptions/{id} { cancel_at_next_billing_date: true }
+    'subscription.create': { supported: true },           // POST /checkouts with a recurring product — sub_ id only after payment
+    'subscription.read': { supported: true },             // GET /subscriptions/{subscription_id}
+    'subscription.cancel': { supported: true },           // PATCH /subscriptions/{id} { status: 'cancelled' }
+    'subscription.cancel_at_period_end': { supported: true }, // PATCH /subscriptions/{id} { cancel_at_next_billing_date: true }
     'refund.create': OFF,                                 // POST /refunds exists — not researched (no flow uses refunds yet)
     'refund.read': OFF,                                   // GET /refunds/{id} exists — not researched
     'discount.create': OFF,                               // POST /discounts exists — not researched
@@ -42,10 +42,10 @@ export const DODO_MANIFEST = defineManifest({
   facts: { merchantOfRecord: true },
   coverage: [
     {
-      receivers: { except: ['IN'] },
-      payers: '*',
-      currencies: '*',
-      note: 'International payments — needs KYC and activation by Razorpay',
+      receivers: ['IN'],
+      payers: { except: ['IN'] },
+      currencies: { except: ['INR'] },
+      note: 'Merchant of record — Dodo adds and remits tax. Non-USD/EUR/GBP payments settle in USD.',
     },
   ],
   checkout: { kind: 'redirect' },
