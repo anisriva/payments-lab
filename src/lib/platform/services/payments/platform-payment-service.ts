@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PrismaClient, PlatformOrder, PlatformPlanPrice, PlatformSubscription } from '@/generated/prisma';
+import type { PrismaClient, PlatformOrder, PlatformPlanPrice, PlatformSubscription, MarketKey } from '@/generated/prisma';
 import { PlatformPlanPriceDAO } from '@/lib/platform/dao/payments/platform-plan-price-dao';
 import { PlatformSubscriptionDAO } from '@/lib/platform/dao/payments/platform-subscription-dao';
 import { PlatformOrderDAO } from '@/lib/platform/dao/payments/platform-order-dao';
@@ -134,7 +134,7 @@ export class PlatformPaymentService {
     displayName: string;
     interval: 'monthly' | 'yearly';
     amountMinor: number;
-    marketKey: string;
+    marketKey: MarketKey;
   }): Promise<PlatformPlanPrice> {
     // 1. Validate
     if (!/^[a-z0-9-]+$/.test(input.planKey)) {
@@ -143,8 +143,8 @@ export class PlatformPaymentService {
     if (!Number.isInteger(input.amountMinor) || input.amountMinor < 100) {
       throw new InvalidPlanPriceError('amountMinor must be an integer of at least 100');
     }
-    const market = await this.prisma.market.findUnique({ where: { key: input.marketKey as never } });
-    if (!market) throw new InvalidPlanPriceError(`Unknown market: ${input.marketKey}`);
+    const market = await this.prisma.market.findUnique({ where: { key: input.marketKey } });
+    if (!market || !market.isActive) throw new InvalidPlanPriceError(`Unknown or inactive market: ${input.marketKey}`);
     const plan = await this.prisma.platformPlan.upsert({
       where: { key: input.planKey },
       create: { key: input.planKey, name: input.displayName },
@@ -178,7 +178,7 @@ export class PlatformPaymentService {
       });
     } catch (e) {
       if (e instanceof UniqueConstraintException) {
-        throw new PlanPriceExistsError(input.planKey, input.interval, currencyCode);
+        throw new PlanPriceExistsError(input.planKey, input.interval, input.marketKey);
       }
       throw e;
     }

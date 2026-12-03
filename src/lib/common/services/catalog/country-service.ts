@@ -28,6 +28,10 @@ export class CountryService {
     return market;
   }
 
+  async listActiveMarkets(): Promise<Pick<Market, 'key' | 'name' | 'defaultCurrencyCode'>[]> {
+    return this.countryDAO.listActiveMarkets();
+  }
+
   async listCurrencies(): Promise<string[]> {
     const countries = await this.listCountries();
     return [...new Set(countries.map((c) => c.currencyCode))].sort();

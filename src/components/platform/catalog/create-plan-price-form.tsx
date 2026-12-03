@@ -10,8 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import type { Market } from '@/generated/prisma';
 
-export function CreatePlanPriceForm({ currencies }: { currencies: string[] }) {
+type MarketOption = Pick<Market, 'key' | 'name' | 'defaultCurrencyCode'>;
+
+export function CreatePlanPriceForm({ markets }: { markets: MarketOption[] }) {
   const router = useRouter();
   const create = useCreatePlanPrice();
   const [open, setOpen] = useState(false);
@@ -20,6 +23,7 @@ export function CreatePlanPriceForm({ currencies }: { currencies: string[] }) {
     defaultValues: { planKey: '', displayName: '', interval: 'monthly', amountMinor: 0, marketKey: 'TIER_3' },
   });
   const marketKey = form.watch('marketKey');
+  const selectedMarket = markets.find((m) => m.key === marketKey);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button size="sm" />}>Add plan price</DialogTrigger>
@@ -41,14 +45,14 @@ export function CreatePlanPriceForm({ currencies }: { currencies: string[] }) {
                 </Select><FormMessage /></FormItem>
             )} />
             <FormField control={form.control} name="marketKey" render={({ field }) => (
-              <FormItem><FormLabel>Currency</FormLabel>
+              <FormItem><FormLabel>Market</FormLabel>
                 <Select value={field.value} onValueChange={field.onChange}>
                   <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
-                  <SelectContent>{currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{markets.map((m) => <SelectItem key={m.key} value={m.key}>{m.name} · {m.defaultCurrencyCode}</SelectItem>)}</SelectContent>
                 </Select><FormMessage /></FormItem>
             )} />
             <FormField control={form.control} name="amountMinor" render={({ field }) => (
-              <FormItem><FormLabel>Price ({marketKey})</FormLabel>
+              <FormItem><FormLabel>Price ({selectedMarket?.defaultCurrencyCode ?? '—'})</FormLabel>
                 <FormControl>
                   <Input type="number" step="0.01" min="1"
                     value={Number.isNaN(field.value) ? '' : field.value / 100}
