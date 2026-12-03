@@ -49,7 +49,8 @@ export default async function PlatformGatewayPage({
   const payingProjectId = (query.project as string) ?? projects[0]?.id;
   const activePlanSub = payingProjectId
     ? await prisma.platformSubscription.findFirst({
-        where: { projectId: payingProjectId, platformPlanPriceId: { not: null }, status: { notIn: ['canceled', 'completed'] } },
+        // Mirror of startSubscription: 'incomplete' is superseded, not blocking
+        where: { projectId: payingProjectId, platformPlanPriceId: { not: null }, status: { notIn: ['incomplete', 'canceled', 'completed'] } },
         include: { platformPlanPrice: { include: { plan: true } } },
       })
     : null;
@@ -136,7 +137,8 @@ export default async function PlatformGatewayPage({
               <CardTitle>Subscription plans</CardTitle>
               {activePlanSub && (
                 <CardDescription>
-                  This project already has an active <span className="font-medium">{activePlanSub.platformPlanPrice?.plan.name ?? 'plan'}</span> subscription —
+                  This project already has {activePlanSub.status === 'active' ? 'an active' : `a ${activePlanSub.status}`}{' '}
+                  <span className="font-medium">{activePlanSub.platformPlanPrice?.plan.name ?? 'plan'}</span> subscription —
                   cancel it from the subscriptions table below to switch.
                 </CardDescription>
               )}
