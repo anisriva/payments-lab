@@ -29,6 +29,14 @@ export class CountryDAO {
     }
   }
 
+  async listActiveMarkets(): Promise<Pick<Market, 'key' | 'name' | 'defaultCurrencyCode'>[]> {
+    return this.prisma.market.findMany({
+      where: { isActive: true },
+      select: { key: true, name: true, defaultCurrencyCode: true },
+      orderBy: { key: 'asc' },
+    });
+  }
+
   /** A project's/payer's market = its country's CountryMarketMap. */
   async marketForCountry(countryCode: string): Promise<Market | null> {
     const country = await this.prisma.country.findUnique({

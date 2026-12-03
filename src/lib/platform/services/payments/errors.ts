@@ -62,8 +62,8 @@ export class InvalidPlanPriceError extends Error {
 }
 
 export class PlanPriceExistsError extends Error {
-  constructor(planKey: string, interval: string, currency: string) {
-    super(`Plan price already exists: ${planKey} / ${interval} / ${currency}`);
+  constructor(planKey: string, interval: string, marketKey: string) {
+    super(`A ${interval} price for '${planKey}' already exists in market ${marketKey}`);
     this.name = 'PlanPriceExistsError';
   }
 }

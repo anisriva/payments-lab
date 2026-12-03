@@ -35,16 +35,16 @@ import type { ValidationReport } from '@/lib/common/payments/core/connection-che
 export async function PlanPricesSection({ page }: { page: number }) {
   const service = new PlatformPaymentService(prisma);
   const countryService = new CountryService(prisma);
-  const [planPrices, currencies] = await Promise.all([
+  const [planPrices, markets] = await Promise.all([
     service.listPlanPricesForCatalog({ pagination: { page, limit: 10 } }),
-    countryService.listCurrencies(),
+    countryService.listActiveMarkets(),
   ]);
 
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between">
         <div><CardTitle>Plan prices</CardTitle><CardDescription>Subscription prices offered to buyers</CardDescription></div>
-        <CreatePlanPriceForm currencies={currencies} />
+        <CreatePlanPriceForm markets={markets} />
       </CardHeader>
       <CardContent className="space-y-3">
         <Table>
@@ -335,10 +335,10 @@ export async function RubricSection({ query, lockedFlow, showProjectMap = true, 
                   ))}
                   <TableCell>
                     {t.provider === winner
-                      ? <Badge>Selected</Badge>
+                      ? <Badge>✅ Selected</Badge>
                       : t.passed
-                        ? <Badge variant="secondary">Passed</Badge>
-                        : <Badge variant="outline">Failed</Badge>}
+                        ? <Badge variant="secondary">✅ Passed</Badge>
+                        : <Badge variant="outline">❌ Failed</Badge>}
                   </TableCell>
                 </TableRow>
               ))}
