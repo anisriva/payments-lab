@@ -3,3 +3,9 @@
 ### 200 — validate platform razorpay (checks + webhook ensure)
 # Localhost → webhook_registered warn; deployed → pass and webhook in dashboard
 POST {{baseUrl}}/api/platform/payments/providers/razorpay/validate
+
+### 200 — validate platform dodo (finds the registered endpoint by URL → update, not create)
+POST {{baseUrl}}/api/platform/payments/providers/dodo/validate
+
+### 400 — provider key with no adapter (ProviderNotImplementedError)
+POST {{baseUrl}}/api/platform/payments/providers/stripe/validate
