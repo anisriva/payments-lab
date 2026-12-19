@@ -125,15 +125,15 @@ export abstract class BasePaymentProvider implements PaymentProvider {
   }
 
   async createWebhook(input: WebhookInput): Promise<ProviderWebhook & { secret?: string }> {
-    if (!input.url || !input.secret || input.events.length === 0) {
-      throw new PaymentValidationError('url, secret and at least one event are required');
+    if (!input.url || input.events.length === 0) {
+      throw new PaymentValidationError('url and at least one event are required');
     }
     return this.wrap(() => this.doCreateWebhook(input));
   }
 
   async updateWebhook(id: string, input: WebhookInput & { active: boolean }): Promise<ProviderWebhook> {
-    if (!id || !input.url || !input.secret || input.events.length === 0) {
-      throw new PaymentValidationError('id, url, secret and at least one event are required');
+    if (!id || !input.url || input.events.length === 0) {
+      throw new PaymentValidationError('id, url and at least one event are required');
     }
     return this.wrap(() => this.doUpdateWebhook(id, input));
   }

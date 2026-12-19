@@ -4,7 +4,7 @@ import type { PrismaTransaction } from '@/lib/common/dao';
 import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
 import { ProjectDAO } from '@/lib/platform/dao/projects/project-dao';
 import { ProjectProviderEventDAO } from '@/lib/project/dao/payments/project-provider-event-dao';
-import { createProvider, getManifest, isProviderKey } from '@/lib/common/payments/core/registry.server';
+import { createProvider, getCredentials, getManifest, isProviderKey } from '@/lib/common/payments/core/registry.server';
 import { ProviderNotImplementedError } from '@/lib/common/payments/core/errors';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
 import { runConnectionChecks, removeWebhook, type ValidationReport } from '@/lib/common/payments/core/connection-checks';
@@ -77,16 +77,21 @@ export class ProjectPaymentConnectionService {
     const rule = await this.providerRulesService.getRule(provider, 'project');
     const existing = await this.connectionDAO.findByProjectAndProvider(projectId, provider, getPaymentEnvironment());
     const id = existing?.id ?? randomUUID();
-    const runtime = await this.credentialStore.buildRuntime(provider, id, cleaned);
+    let runtime = await this.credentialStore.buildRuntime(provider, id, cleaned);
 
     const adapter = createProvider(provider, runtime, getPaymentEnvironment());
     const url = webhookUrlFor({ kind: 'project', projectId }, provider, getAppBaseUrl());
 
-    const { report, webhook } = await runConnectionChecks(adapter, {
+    const credentialModule = getCredentials(provider);
+    const secretMissing = credentialModule.providerSet.includes('webhookSecret') && !runtime.webhookSecret;
+    const { report, webhook, providerSecret } = await runConnectionChecks(adapter, {
       rules: rule,
       receiverCountry: project.countryCode,
-      webhook: { url, secret: runtime.webhookSecret!, isPublicBaseUrl: isPublicBaseUrl() },
+      webhook: { url, secret: runtime.webhookSecret, secretMissing, isPublicBaseUrl: isPublicBaseUrl() },
     });
+    if (providerSecret) {
+      runtime = credentialModule.runtime.parse({ ...runtime, webhookSecret: providerSecret }) as Record<string, string>;
+    }
 
     if (!report.canSave) {
       return { saved: false, connection: null, report };
@@ -125,10 +130,12 @@ export class ProjectPaymentConnectionService {
     const rule = await this.providerRulesService.getRule(row.provider, 'project');
     const url = webhookUrlFor({ kind: 'project', projectId }, row.provider, getAppBaseUrl());
 
-    const { report, webhook } = await runConnectionChecks(adapter, {
+    const credentialModule = getCredentials(row.provider);
+    const secretMissing = credentialModule.providerSet.includes('webhookSecret') && !creds.webhookSecret;
+    const { report, webhook, providerSecret } = await runConnectionChecks(adapter, {
       rules: rule,
       receiverCountry: project?.countryCode,
-      webhook: { url, secret: creds.webhookSecret!, isPublicBaseUrl: isPublicBaseUrl() },
+      webhook: { url, secret: creds.webhookSecret, secretMissing, isPublicBaseUrl: isPublicBaseUrl() },
     });
 
     await this.connectionDAO.update(connectionId, {
@@ -137,6 +144,12 @@ export class ProjectPaymentConnectionService {
         webhookActive: webhook.active,
         webhookRegisteredAt: webhook.registeredAt,
         webhookError: webhook.error,
+      }),
+      ...(providerSecret && {
+        credentialsEnc: this.credentialStore.encrypt(
+          connectionId,
+          credentialModule.runtime.parse({ ...creds, webhookSecret: providerSecret }) as Record<string, string>,
+        ),
       }),
       validationReport: report as unknown as Record<string, unknown> & object,
       validatedAt: new Date(),

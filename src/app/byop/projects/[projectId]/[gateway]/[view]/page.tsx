@@ -48,6 +48,7 @@ export default async function ByopGatewayPage({
   const { projectId, gateway, view } = await params;
   const query = await searchParams;
   if (!VIEWS.includes(view as (typeof VIEWS)[number])) notFound();
+  if (!isProviderKey(gateway)) notFound();
 
   const projectService = new ProjectService(prisma);
   const connectionService = new ProjectPaymentConnectionService(prisma);
@@ -91,8 +92,8 @@ export default async function ByopGatewayPage({
   ] = supported && caps.implemented
     ? await Promise.all([
         view === 'setup' ? paymentService.listOfferingsForSetup(projectId) : paymentService.listActiveOfferings(projectId),
-        paymentService.listOrders({ projectId, provider: gateway as 'razorpay' | 'dodo', pagination: { page: opage, limit: 10 } }),
-        paymentService.listSubscriptions({ projectId, provider: gateway as 'razorpay' | 'dodo', buyerEmail: view === 'storefront' ? buyer : undefined, pagination: { page: spage, limit: 10 } }),
+        paymentService.listOrders({ projectId, provider: gateway, pagination: { page: opage, limit: 10 } }),
+        paymentService.listSubscriptions({ projectId, provider: gateway, buyerEmail: view === 'storefront' ? buyer : undefined, pagination: { page: spage, limit: 10 } }),
       ])
     : (() => { const meta = { page: 1, limit: 10, total: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false }; return [{ data: [], meta }, { data: [], meta }, { data: [], meta }]; })();
 
