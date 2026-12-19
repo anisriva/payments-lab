@@ -11,6 +11,9 @@ import { RazorpayProvider } from './adapters/razorpay/provider';
 import { DODO_MANIFEST } from './adapters/dodo/manifest';
 import { DODO_CREDENTIALS } from './adapters/dodo/credentials';
 import { DodoProvider } from './adapters/dodo/provider';
+import { STRIPE_MANIFEST } from './adapters/stripe/manifest';
+import { STRIPE_CREDENTIALS } from './adapters/stripe/credentials';
+import { StripeProvider } from './adapters/stripe/provider';
 
 type ProviderClass = new (credentials: unknown, environment: PaymentEnvironment) => PaymentProvider;
 
@@ -69,6 +72,7 @@ const registrySchema = z.array(registryEntrySchema).superRefine((entries, ctx) =
 const ADAPTERS = registrySchema.parse([
   { manifest: RAZORPAY_MANIFEST, credentials: RAZORPAY_CREDENTIALS, providerClass: RazorpayProvider },
   { manifest: DODO_MANIFEST, credentials: DODO_CREDENTIALS, providerClass: DodoProvider },
+  { manifest: STRIPE_MANIFEST, credentials: STRIPE_CREDENTIALS, providerClass: StripeProvider },
 ]);
 
 export function isProviderKey(value: string): value is ProviderKey {

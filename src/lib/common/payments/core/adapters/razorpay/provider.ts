@@ -19,6 +19,7 @@ import type {
   WebhookInput,
 } from '../../contracts/provider';
 import type { CheckoutStart } from '../../contracts/checkout';
+import { PaymentValidationError } from '../../errors';
 
 function hmacSha256Hex(secret: string, data: string): string {
   return createHmac('sha256', secret).update(data).digest('hex');
@@ -228,6 +229,7 @@ export class RazorpayProvider extends BasePaymentProvider {
   }
 
   protected async doCreateWebhook(input: WebhookInput): Promise<ProviderWebhook> {
+    if (!input.secret) throw new PaymentValidationError('A webhook secret is required');
     const res = await this.webhookRequest<unknown>('POST', '', {
       url: input.url,
       secret: input.secret,
@@ -238,6 +240,7 @@ export class RazorpayProvider extends BasePaymentProvider {
   }
 
   protected async doUpdateWebhook(id: string, input: WebhookInput & { active: boolean }): Promise<ProviderWebhook> {
+    if (!input.secret) throw new PaymentValidationError('A webhook secret is required');
     const res = await this.webhookRequest<unknown>('PUT', `/${id}`, {
       url: input.url,
       secret: input.secret,

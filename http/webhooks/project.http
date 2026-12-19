@@ -1,7 +1,7 @@
 @baseUrl = http://localhost:3000
 # Fill: SELECT id FROM projects ORDER BY created_at DESC LIMIT 1;
 @projectId = 47c04a58-0c69-4927-93c9-28f612db1c46
-# Fill a project with NO razorpay connection: SELECT id FROM projects WHERE id NOT IN (SELECT project_id FROM payment_connections) LIMIT 1;
+# Fill a project with NO razorpay connection: SELECT id FROM projects WHERE id NOT IN (SELECT "projectId" FROM project_payment_connections) LIMIT 1;
 @unconnectedProjectId = 00000000-0000-0000-0000-000000000000
 
 ### 404 — unknown project
@@ -16,9 +16,18 @@ Content-Type: application/json
 
 {}
 
-### 404 — stripe is not a project provider adapter
+### 404 — provider key with no adapter registered yet (stripe / paypal)
 POST {{baseUrl}}/api/webhooks/project/{{projectId}}/stripe
 Content-Type: application/json
+
+{}
+
+### 404 — dodo serves the platform audience only
+POST {{baseUrl}}/api/webhooks/project/{{projectId}}/dodo
+Content-Type: application/json
+webhook-id: msg_fake
+webhook-timestamp: 1765000000
+webhook-signature: v1,ZmFrZXNpZ25hdHVyZQ==
 
 {}
 

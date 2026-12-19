@@ -45,6 +45,10 @@ export class ProjectCredentialStore {
       const kept = existing?.[key];
       generated[key] = typeof kept === 'string' && kept.length > 0 ? kept : randomBytes(32).toString('hex');
     }
+    for (const key of credentialModule.providerSet) {
+      const kept = existing?.[key];
+      if (typeof kept === 'string' && kept.length > 0) generated[key] = kept;
+    }
     return credentialModule.runtime.parse({ ...input, ...generated }) as Record<string, string>;
   }
 

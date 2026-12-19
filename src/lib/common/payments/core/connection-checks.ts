@@ -30,9 +30,12 @@ export interface ConnectionCheckContext {
   /** Webhook registration target. Omit to skip the webhook step. */
   webhook?: {
     url: string;
-    secret: string;
+    secret?: string;
     /** Skip registration when the base URL isn't public — reported as a warning. */
     isPublicBaseUrl: boolean;
+    /** The provider sets the secret itself and we don't hold one — an existing endpoint at our URL
+     * must be replaced so the create call returns a fresh secret. */
+    secretMissing?: boolean;
   };
 }
 
@@ -46,6 +49,8 @@ export interface ConnectionCheckResult {
   };
   /** Present when webhook.write is unsupported — the UI renders the manifest's manual step. */
   webhookManualStep?: ManualStep;
+  /** A provider-generated secret returned by createWebhook — never persisted in the report. */
+  providerSecret?: string;
 }
 
 const CHECK_DEFS: Record<ValidationCheckKey, { label: string; blocking: boolean }> = {
@@ -158,10 +163,19 @@ export async function runConnectionChecks(
   try {
     const input = { url: context.webhook.url, secret: context.webhook.secret, events: manifest.webhook.events };
     const existing = adapter.listWebhooks ? await adapter.listWebhooks() : [];
-    const match = existing.find((w: ProviderWebhook) => w.url === input.url);
-    const webhook = match
-      ? await adapter.updateWebhook!(match.id, { ...input, active: true })
-      : await adapter.createWebhook!(input);
+    let match = existing.find((w: ProviderWebhook) => w.url === input.url);
+    if (match && context.webhook.secretMissing) {
+      await removeWebhook(adapter, match.id, { url: input.url, secret: input.secret });
+      match = undefined;
+    }
+    let webhook: ProviderWebhook;
+    if (match) {
+      webhook = await adapter.updateWebhook!(match.id, { ...input, active: true });
+    } else {
+      const created = await adapter.createWebhook!(input);
+      if (created.secret) result.providerSecret = created.secret;
+      webhook = created;
+    }
     webhookState.ref = webhook.id;
     webhookState.active = webhook.active;
     webhookState.registeredAt = new Date();
@@ -177,7 +191,7 @@ export async function runConnectionChecks(
 export async function removeWebhook(
   adapter: PaymentProvider,
   id: string,
-  input: { url: string; secret: string },
+  input: { url: string; secret?: string },
 ): Promise<{ removed: 'deleted' | 'disabled' } | { removed: 'manual'; step?: ManualStep }> {
   const { manifest } = adapter;
   if (supports(manifest, 'webhook.delete')) {

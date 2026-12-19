@@ -1,0 +1,81 @@
+@baseUrl = https://api.stripe.com
+@apiVersion = 2026-11-18.endive
+@rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
+# The E8 price/product (not secret) — they are the product's default price, which is why E8.3 failed.
+@e8Price = price_1UjjJ6RrtpjlwLuHzYAkGxwH
+@e8Product = prod_VlFoSBtMdhDO2A
+
+# E9 — how to disable a plan when Stripe refuses to archive a product's DEFAULT price (E2.7, E8.3).
+# Two candidate designs; the results decide which one the adapter uses.
+
+### E9.1 Design A, step 1: create the product on its own. Expect 200 "id": "prod_…", "default_price": null.
+# @name e9Product
+POST {{baseUrl}}/v1/products
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+name=Folio%20E9%20Monthly&metadata[folio_kind]=subscription_plan
+
+### E9.2 Design A, step 2: create the price ON that product (not via product_data). Expect 200 "id": "price_…".
+# @name e9Price
+POST {{baseUrl}}/v1/prices
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+product={{e9Product.response.body.$.id}}&currency=usd&unit_amount=499&recurring[interval]=month&metadata[folio_kind]=subscription_plan
+
+### E9.3 Is the new price the product's default? Expect "default_price": null → it can be archived.
+GET {{baseUrl}}/v1/products/{{e9Product.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+
+### E9.4 Archive it. Expect 200 "active": false.
+POST {{baseUrl}}/v1/prices/{{e9Price.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+active=false
+
+### E9.5 A checkout with the archived price must be REJECTED (that's what "disable" promises). Expect 400; record the message.
+POST {{baseUrl}}/v1/checkout/sessions
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+mode=subscription&line_items[0][price]={{e9Price.response.body.$.id}}&line_items[0][quantity]=1&success_url=https://example.com/ok&cancel_url=https://example.com/cancel
+
+### E9.6 Re-enable. Expect 200 "active": true.
+POST {{baseUrl}}/v1/prices/{{e9Price.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+active=true
+
+### E9.7 Design B, step 1 (for prices that ARE a default, like E8's): unset the product's default price. Expect 200 "default_price": null.
+# 400 here → Design B is impossible; Design A becomes mandatory.
+POST {{baseUrl}}/v1/products/{{e8Product}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+default_price=
+
+### E9.8 Design B, step 2: archive the E8 price now. Expect 200 "active": false.
+POST {{baseUrl}}/v1/prices/{{e8Price}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+active=false
+
+### E9.9 Cleanup: archive the E9 price again.
+POST {{baseUrl}}/v1/prices/{{e9Price.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+active=false

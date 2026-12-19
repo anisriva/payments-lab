@@ -11,6 +11,10 @@ import { DODO_MANIFEST } from './adapters/dodo/manifest';
 import { DODO_CREDENTIALS } from './adapters/dodo/credentials';
 import { DODO_CLIENT } from './adapters/dodo/client';
 import DODO_ONBOARDING_MD from './adapters/dodo/onboarding.md';
+import { STRIPE_MANIFEST } from './adapters/stripe/manifest';
+import { STRIPE_CREDENTIALS } from './adapters/stripe/credentials';
+import { STRIPE_CLIENT } from './adapters/stripe/client';
+import STRIPE_ONBOARDING_MD from './adapters/stripe/onboarding.md';
 
 export interface ClientAdapter {
   manifest: ProviderManifest;
@@ -22,6 +26,7 @@ export interface ClientAdapter {
 const CLIENT_ADAPTERS: ClientAdapter[] = [
   { manifest: RAZORPAY_MANIFEST, credentials: RAZORPAY_CREDENTIALS, client: RAZORPAY_CLIENT, onboarding: RAZORPAY_ONBOARDING_MD },
   { manifest: DODO_MANIFEST, credentials: DODO_CREDENTIALS, client: DODO_CLIENT, onboarding: DODO_ONBOARDING_MD },
+  { manifest: STRIPE_MANIFEST, credentials: STRIPE_CREDENTIALS, client: STRIPE_CLIENT, onboarding: STRIPE_ONBOARDING_MD },
 ];
 
 export function isProviderKey(value: string): value is ProviderKey {

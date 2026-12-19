@@ -91,7 +91,7 @@ export interface ProviderWebhook {
 
 export interface WebhookInput {
   url: string;
-  secret: string;
+  secret?: string;
   events: string[];
 }
 

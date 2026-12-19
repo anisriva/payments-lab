@@ -42,11 +42,25 @@ Content-Type: application/json
 
 {"gateway":"auto","payerCountry":"US","credits":500,"kind":"fixed"}
 
-### 400 — not-implemented gateway (ProviderNotImplementedError)
+### 201 — dodo fixed purchase (redirect checkout; US payer → USD price)
+# Check instruction.kind = "redirect"; open instruction.url, pay with a Dodo test card.
+# @name startDodoPurchase
+POST {{baseUrl}}/api/platform/payments/credit-purchases
+Content-Type: application/json
+
+{"gateway":"dodo","payerCountry":"US","credits":500,"kind":"fixed"}
+
+### 400 — dodo with IN payer (its rule covers payers * but IN goes to Razorpay)
 POST {{baseUrl}}/api/platform/payments/credit-purchases
 Content-Type: application/json
 
 {"gateway":"dodo","payerCountry":"IN","credits":500,"kind":"fixed"}
+
+### 400 — not-implemented gateway (ProviderNotImplementedError)
+POST {{baseUrl}}/api/platform/payments/credit-purchases
+Content-Type: application/json
+
+{"gateway":"stripe","payerCountry":"IN","credits":500,"kind":"fixed"}
 
 ### 400 — unknown gateway (ProviderNotImplementedError)
 POST {{baseUrl}}/api/platform/payments/credit-purchases

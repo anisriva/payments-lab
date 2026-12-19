@@ -1,0 +1,176 @@
+// Stripe — from docs/stripe/spec/IMPL-STRIPE.md §1 (pass 2, OpenAPI 2026-11-18.endive).
+// No SDK: every call goes through request() with form-encoded bodies (§1.4).
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { z } from 'zod';
+import { BasePaymentProvider } from '../../base-provider';
+import { toNormalizedEvent } from './events';
+import { STRIPE_MANIFEST } from './manifest';
+import { STRIPE_CREDENTIALS } from './credentials';
+import type {
+  CredentialCheck,
+  PaymentEnvironment,
+  ProviderWebhook,
+  WebhookInput,
+} from '../../contracts/provider';
+import type { NormalizedEvent } from '../../contracts/events';
+
+const API = 'https://api.stripe.com';
+const STRIPE_VERSION = '2026-11-18.endive';
+
+type StripeCredentials = z.infer<typeof STRIPE_CREDENTIALS.runtime>;
+
+interface StripeWebhookEndpoint {
+  id?: string;
+  url?: string;
+  status?: string;
+  enabled_events?: string[];
+  secret?: string; // returned only by POST /v1/webhook_endpoints (E3.1)
+}
+
+function toProviderWebhook(w: StripeWebhookEndpoint): ProviderWebhook {
+  return { id: w.id ?? '', url: w.url ?? '', active: w.status === 'enabled', events: w.enabled_events ?? [] };
+}
+
+export class StripeProvider extends BasePaymentProvider {
+  readonly manifest = STRIPE_MANIFEST;
+  private readonly credentials: StripeCredentials;
+
+  constructor(credentials: unknown, private readonly environment: PaymentEnvironment) {
+    super();
+    this.credentials = STRIPE_CREDENTIALS.runtime.parse(credentials); // validated, never cast
+  }
+
+  /** Stripe takes form-encoded bodies with bracket keys: a[b][c], a[0][b] (§1.4 — raw & once split a return URL). */
+  private form(params: Record<string, unknown>): URLSearchParams {
+    const out = new URLSearchParams();
+    const walk = (key: string, value: unknown): void => {
+      if (value === undefined || value === null) return;
+      if (Array.isArray(value)) {
+        value.forEach((item, i) => walk(`${key}[${i}]`, item));
+      } else if (typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) walk(`${key}[${k}]`, v);
+      } else {
+        out.append(key, typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value));
+      }
+    };
+    for (const [k, v] of Object.entries(params)) walk(k, v);
+    return out;
+  }
+
+  private async request<T>(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.credentials.secretKey}`,
+      'Stripe-Version': STRIPE_VERSION,
+    };
+    if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+
+    const res = await fetch(`${API}${path}`, {
+      method,
+      headers,
+      ...(body && { body: this.form(body).toString() }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const b = json as { error?: { code?: string; message?: string } } | null;
+      throw { statusCode: res.status, code: b?.error?.code, error: { description: b?.error?.message ?? `HTTP ${res.status}` } };
+    }
+    return json as T;
+  }
+
+  protected async doVerifyCredentials(): Promise<CredentialCheck> {
+    const prefix = this.environment === 'test' ? '_test_' : '_live_';
+    if (!this.credentials.secretKey.startsWith(`rk${prefix}`) && !this.credentials.secretKey.startsWith(`sk${prefix}`)) {
+      return {
+        valid: false,
+        reason: 'wrong_mode',
+        detail: `Key doesn't match ${this.environment} mode — use an rk${prefix}… or sk${prefix}… key`,
+      };
+    }
+    try {
+      await this.request('GET', '/v1/webhook_endpoints?limit=1');
+      return { valid: true };
+    } catch (e) {
+      const statusCode = (e as { statusCode?: unknown })?.statusCode;
+      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+        const detail = (e as { error?: { description?: string } }).error?.description ?? `HTTP ${statusCode}`;
+        return { valid: false, reason: 'invalid_credentials', detail };
+      }
+      throw e; // 5xx / network / timeout → outage, not bad credentials
+    }
+  }
+
+  protected verifyWebhookSignature(rawBody: string, headers: Record<string, string>): boolean {
+    const secret = this.credentials.webhookSecret;
+    if (!secret) return false;
+    const header = headers['stripe-signature'];
+    if (!header) return false;
+
+    let t: string | undefined;
+    const v1: string[] = [];
+    for (const part of header.split(',')) {
+      const i = part.indexOf('=');
+      if (i <= 0) continue;
+      if (part.slice(0, i) === 't') t = part.slice(i + 1);
+      else if (part.slice(0, i) === 'v1') v1.push(part.slice(i + 1));
+    }
+    if (!t || v1.length === 0) return false;
+    if (Math.abs(Math.floor(Date.now() / 1000) - Number(t)) > 300) return false;
+
+    const expected = Buffer.from(createHmac('sha256', secret).update(`${t}.${rawBody}`, 'utf8').digest('hex'));
+    return v1.some((sig) => {
+      const actual = Buffer.from(sig);
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    });
+  }
+
+  protected toNormalizedEvent(payload: unknown, headers: Record<string, string>): NormalizedEvent {
+    return toNormalizedEvent(payload, headers);
+  }
+
+  protected async doListWebhooks(): Promise<ProviderWebhook[]> {
+    const webhooks: ProviderWebhook[] = [];
+    let startingAfter: string | undefined;
+    for (;;) {
+      const page = await this.request<{ data?: StripeWebhookEndpoint[]; has_more?: boolean }>(
+        'GET',
+        `/v1/webhook_endpoints?limit=100${startingAfter ? `&starting_after=${encodeURIComponent(startingAfter)}` : ''}`,
+      );
+      const items = page.data ?? [];
+      for (const w of items) webhooks.push(toProviderWebhook(w));
+      if (!page.has_more || items.length === 0) break;
+      startingAfter = items[items.length - 1].id;
+    }
+    return webhooks;
+  }
+
+  protected async doCreateWebhook(input: WebhookInput): Promise<ProviderWebhook & { secret?: string }> {
+    const created = await this.request<StripeWebhookEndpoint>('POST', '/v1/webhook_endpoints', {
+      url: input.url,
+      enabled_events: input.events,
+      api_version: STRIPE_VERSION, // events render in this version, not the account default (E3.1)
+      description: 'Folio payments',
+    });
+    return { ...toProviderWebhook(created), secret: created.secret };
+  }
+
+  protected async doUpdateWebhook(id: string, input: WebhookInput & { active: boolean }): Promise<ProviderWebhook> {
+    // Stripe sets the secret itself — input.secret is ignored (same as Dodo)
+    const res = await this.request<StripeWebhookEndpoint>('POST', `/v1/webhook_endpoints/${id}`, {
+      url: input.url,
+      enabled_events: input.events,
+      disabled: !input.active,
+    });
+    return toProviderWebhook(res);
+  }
+
+  protected async doDeleteWebhook(id: string): Promise<void> {
+    try {
+      await this.request('DELETE', `/v1/webhook_endpoints/${id}`);
+    } catch (e) {
+      const err = e as { statusCode?: number; code?: string };
+      if (err.statusCode === 404 && err.code === 'resource_missing') return; // already gone (E3.7)
+      throw e;
+    }
+  }
+}
