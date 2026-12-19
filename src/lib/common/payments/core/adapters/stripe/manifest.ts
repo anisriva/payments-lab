@@ -19,14 +19,14 @@ export const STRIPE_MANIFEST = defineManifest({
     'credentials.verify': { supported: true },              // Step 2 — GET /v1/webhook_endpoints?limit=1
     'webhook.verify': { supported: true },                  // Step 2 — Stripe-Signature, HMAC-SHA256
     // ── One-time payments ──
-    'checkout.one_time': { supported: true },               // Step 3 — Checkout mode=payment
-    'checkout.custom_amount': { supported: true },          // Step 3 — line_items[].price_data
+    'checkout.one_time': { supported: false },   // Step 3 — Checkout mode=payment
+    'checkout.custom_amount': { supported: false },   // Step 3 — line_items[].price_data
     'checkout.client_confirmation': { supported: false },   // redirect; the return page polls
-    'payment.read': { supported: true },                    // Step 3 — GET /v1/checkout/sessions/{id}
+    'payment.read': { supported: false },   // Step 3 — GET /v1/checkout/sessions/{id}
     // ── Subscription plans (Product + Price, design A) ──
-    'subscription_plan.create': { supported: true },        // Step 4 — POST /v1/products, then POST /v1/prices
-    'subscription_plan.update': { supported: true },        // Step 4 — product name
-    'subscription_plan.disable': { supported: true },       // Step 4 — price active=false/true
+    'subscription_plan.create': { supported: false },   // Step 4 — POST /v1/products, then POST /v1/prices
+    'subscription_plan.update': { supported: false },   // Step 4 — product name
+    'subscription_plan.disable': { supported: false },   // Step 4 — price active=false/true
     'subscription_plan.delete': {
       supported: false,
       manual: {
@@ -38,10 +38,10 @@ export const STRIPE_MANIFEST = defineManifest({
       },
     },
     // ── Subscriptions ──
-    'subscription.create': { supported: true },             // Step 4 — Checkout mode=subscription; id only after payment
-    'subscription.read': { supported: true },               // Step 4 — GET /v1/subscriptions/{id}
-    'subscription.cancel': { supported: true },             // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
-    'subscription.cancel_at_period_end': { supported: true }, // Step 4 — cancel_at_period_end=true
+    'subscription.create': { supported: false },   // Step 4 — Checkout mode=subscription; id only after payment
+    'subscription.read': { supported: false },   // Step 4 — GET /v1/subscriptions/{id}
+    'subscription.cancel': { supported: false },   // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
+    'subscription.cancel_at_period_end': { supported: false },   // Step 4 — cancel_at_period_end=true
     // ── Refunds / discounts: researched ✅ (§1.3), no flow calls them yet ──
     'refund.create': { supported: false },
     'refund.read': { supported: false },
@@ -53,7 +53,7 @@ export const STRIPE_MANIFEST = defineManifest({
     'webhook.disable': { supported: true },                 // Step 2
     'webhook.delete': { supported: true },                  // Step 2 — 404 = already removed
     // ── Account ──
-    'account.subscriptions_check': { supported: false },    // no operation
+    'account.subscriptions_check': { supported: false },   // no operation
   },
   facts: { merchantOfRecord: false }, // Stripe Tax is a separate product the creator may enable
   coverage: [
