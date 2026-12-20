@@ -24,9 +24,9 @@ export const STRIPE_MANIFEST = defineManifest({
     'checkout.client_confirmation': { supported: false },   // redirect; the return page polls
     'payment.read': { supported: true },   // Step 3 — GET /v1/checkout/sessions/{id}
     // ── Subscription plans (Product + Price, design A) ──
-    'subscription_plan.create': { supported: false },   // Step 4 — POST /v1/products, then POST /v1/prices
-    'subscription_plan.update': { supported: false },   // Step 4 — product name
-    'subscription_plan.disable': { supported: false },   // Step 4 — price active=false/true
+    'subscription_plan.create': { supported: true },   // Step 4 — POST /v1/products, then POST /v1/prices
+    'subscription_plan.update': { supported: true },   // Step 4 — product name
+    'subscription_plan.disable': { supported: true },   // Step 4 — price active=false/true
     'subscription_plan.delete': {
       supported: false,
       manual: {
@@ -38,10 +38,10 @@ export const STRIPE_MANIFEST = defineManifest({
       },
     },
     // ── Subscriptions ──
-    'subscription.create': { supported: false },   // Step 4 — Checkout mode=subscription; id only after payment
-    'subscription.read': { supported: false },   // Step 4 — GET /v1/subscriptions/{id}
-    'subscription.cancel': { supported: false },   // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
-    'subscription.cancel_at_period_end': { supported: false },   // Step 4 — cancel_at_period_end=true
+    'subscription.create': { supported: true },   // Step 4 — Checkout mode=subscription; id only after payment
+    'subscription.read': { supported: true },   // Step 4 — GET /v1/subscriptions/{id}
+    'subscription.cancel': { supported: true },   // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
+    'subscription.cancel_at_period_end': { supported: true },   // Step 4 — cancel_at_period_end=true
     // ── Refunds / discounts: researched ✅ (§1.3), no flow calls them yet ──
     'refund.create': { supported: false },
     'refund.read': { supported: false },

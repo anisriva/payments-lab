@@ -1,6 +1,6 @@
 // Stripe — from docs/stripe/spec/IMPL-STRIPE.md §1 (pass 2, OpenAPI 2026-11-18.endive).
 // No SDK: every call goes through request() with form-encoded bodies (§1.4).
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { BasePaymentProvider } from '../../base-provider';
 import { encodeReference } from '../../reference';
@@ -13,6 +13,10 @@ import type {
   PaymentEnvironment,
   PaymentStatusResult,
   ProviderWebhook,
+  SubscriptionCheckoutInput,
+  SubscriptionPlanInput,
+  SubscriptionStatus,
+  SubscriptionStatusResult,
   WebhookInput,
 } from '../../contracts/provider';
 import type { NormalizedEvent } from '../../contracts/events';
@@ -33,6 +37,24 @@ interface StripeWebhookEndpoint {
 
 function toProviderWebhook(w: StripeWebhookEndpoint): ProviderWebhook {
   return { id: w.id ?? '', url: w.url ?? '', active: w.status === 'enabled', events: w.enabled_events ?? [] };
+}
+
+function mapSubscriptionStatus(status?: string): SubscriptionStatus {
+  switch (status) {
+    case 'trialing':
+      return 'trialing';
+    case 'active':
+      return 'active';
+    case 'past_due':
+    case 'unpaid':
+    case 'paused':
+      return 'past_due';
+    case 'canceled':
+    case 'incomplete_expired':
+      return 'canceled';
+    default: // 'incomplete' and anything new; Stripe has no 'completed' (§1.5)
+      return 'incomplete';
+  }
 }
 
 export class StripeProvider extends BasePaymentProvider {
@@ -167,6 +189,85 @@ export class StripeProvider extends BasePaymentProvider {
     if (session.payment_status === 'paid') return { status: 'paid', paymentId: session.payment_intent };
     if (session.status === 'expired') return { status: 'failed' };
     return { status: 'pending' };
+  }
+
+  // ── Subscription plans (design A: standalone Product + Price — never product_data, §1.3/E9) ──
+
+  protected async doCreateSubscriptionPlan(input: SubscriptionPlanInput): Promise<{ providerRef: string }> {
+    const run = randomUUID(); // one id per invocation ties the product and price calls together
+    const product = await this.request<{ id?: string }>(
+      'POST',
+      '/v1/products',
+      { name: input.name, metadata: { folio_kind: 'subscription_plan' } },
+      `folio:plan:${run}:product`,
+    );
+    const price = await this.request<{ id?: string }>(
+      'POST',
+      '/v1/prices',
+      {
+        product: product.id,
+        currency: input.amount.currency.toLowerCase(),
+        unit_amount: input.amount.amountMinor,
+        recurring: { interval: input.interval === 'monthly' ? 'month' : 'year' },
+        metadata: { folio_kind: 'subscription_plan' },
+      },
+      `folio:plan:${run}:price`,
+    );
+    return { providerRef: price.id ?? '' };
+  }
+
+  protected async doUpdateSubscriptionPlan(providerRef: string, input: { name?: string; active?: boolean }): Promise<void> {
+    if (input.name !== undefined) {
+      // providerRef is the price; the name lives on its product (amount/interval are immutable, E8.5)
+      const price = await this.request<{ product?: string }>('GET', `/v1/prices/${providerRef}`);
+      await this.request('POST', `/v1/products/${price.product}`, { name: input.name });
+    }
+    if (input.active !== undefined) {
+      await this.request('POST', `/v1/prices/${providerRef}`, { active: input.active });
+    }
+  }
+
+  protected async doCreateSubscription(input: SubscriptionCheckoutInput): Promise<CheckoutStart> {
+    const ref = encodeReference(input.reference);
+    const session = await this.request<{ url?: string }>('POST', '/v1/checkout/sessions', {
+      mode: 'subscription',
+      line_items: [{ price: input.planRef, quantity: 1 }],
+      client_reference_id: ref,
+      metadata: { folio_ref: ref, ...input.context },
+      subscription_data: { metadata: { folio_ref: ref } },
+      customer_email: input.buyer?.email,
+      success_url: input.returnUrl,
+      cancel_url: input.returnUrl,
+    });
+    // No providerRef — session.subscription is null until paid (E5.3); services adopt it from the
+    // first success event matched by our reference. totalCycles is ignored: Checkout has no parameter for it.
+    return { instruction: { kind: 'redirect', url: session.url ?? '' } };
+  }
+
+  protected async doGetSubscriptionStatus(providerRef: string): Promise<SubscriptionStatusResult> {
+    const sub = await this.request<{
+      status?: string;
+      items?: { data?: { current_period_start?: number; current_period_end?: number }[] };
+    }>('GET', `/v1/subscriptions/${providerRef}`);
+    const result: SubscriptionStatusResult = { status: mapSubscriptionStatus(sub.status) };
+    const item = sub.items?.data?.[0]; // period only on items (E5.5)
+    if (item?.current_period_start != null) result.currentPeriodStart = new Date(item.current_period_start * 1000);
+    if (item?.current_period_end != null) result.currentPeriodEnd = new Date(item.current_period_end * 1000);
+    return result;
+  }
+
+  protected async doCancelSubscription(providerRef: string, opts: { atPeriodEnd: boolean }): Promise<void> {
+    if (opts.atPeriodEnd) {
+      await this.request('POST', `/v1/subscriptions/${providerRef}`, { cancel_at_period_end: true });
+      return;
+    }
+    try {
+      await this.request('DELETE', `/v1/subscriptions/${providerRef}`);
+    } catch (e) {
+      const err = e as { statusCode?: number; code?: string };
+      if (err.statusCode === 404 && err.code === 'resource_missing') return; // already canceled (E7.3)
+      throw e;
+    }
   }
 
   protected async doListWebhooks(): Promise<ProviderWebhook[]> {
