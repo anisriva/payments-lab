@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SSRPagination } from '@/components/common/navigation/pagination';
 import { StatusBadge } from '@/components/common/payments/status-badge';
+import { RefundedNote } from '@/components/common/payments/refunded-note';
 import { RefCell } from '@/components/common/payments/ref-cell';
 import { PayingProjectSelect } from '@/components/platform/payments/paying-project-select';
 import { PayerCountrySelect } from '@/components/platform/payments/payer-country-select';
@@ -204,7 +205,7 @@ export default async function PlatformGatewayPage({
                         <TableRow key={p.id}>
                           <TableCell>credits</TableCell><TableCell>{p.quantity}</TableCell>
                           <TableCell>{formatMoney(p.amount, p.currencyCode)}</TableCell>
-                          <TableCell><StatusBadge status={p.status} /></TableCell>
+                          <TableCell><StatusBadge status={p.status} /><RefundedNote payments={p.payments} status={p.status} /></TableCell>
                           <TableCell><RefCell value={p.providerOrderId} /></TableCell>
                           <TableCell>{p.createdAt.toLocaleString()}</TableCell>
                           <TableCell><RefreshPurchaseButton id={p.id} /></TableCell>

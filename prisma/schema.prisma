@@ -282,12 +282,17 @@ model PlatformPayment {
   provider               PaymentProvider
   environment            PaymentEnvironment
   providerPaymentId      String             @unique
+  providerChargeRef      String?
+  refundOfPaymentId      String?
   createdAt              DateTime           @default(now())
 
   platformOrder        PlatformOrder?        @relation(fields: [platformOrderId], references: [id], onDelete: Restrict)
   platformSubscription PlatformSubscription? @relation(fields: [platformSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf             PlatformPayment?      @relation("PlatformPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds              PlatformPayment[]     @relation("PlatformPaymentRefunds")
 
   @@index([provider, createdAt])
+  @@index([providerChargeRef])
   @@map("platform_payments")
 }
 
@@ -536,12 +541,17 @@ model ProjectPayment {
   currencyCode            String             @db.Char(3)
   provider                PaymentProvider
   providerPaymentId       String             @unique
+  providerChargeRef       String?
+  refundOfPaymentId       String?
   createdAt               DateTime           @default(now())
 
   project             Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
   projectOrder        ProjectOrder?         @relation(fields: [projectOrderId], references: [id], onDelete: Restrict)
   projectSubscription ProjectSubscription?  @relation(fields: [projectSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf            ProjectPayment?       @relation("ProjectPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds             ProjectPayment[]      @relation("ProjectPaymentRefunds")
 
   @@index([projectId, createdAt])
+  @@index([providerChargeRef])
   @@map("project_payments")
 }

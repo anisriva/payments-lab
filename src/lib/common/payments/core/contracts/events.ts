@@ -12,6 +12,7 @@ export interface PaymentContext { projectId?: string; platformUserId?: string; s
 export type NormalizedEventType =
   | 'payment.succeeded'
   | 'payment.failed'
+  | 'payment.refunded'
   | 'subscription.activated'
   | 'subscription.charged'
   | 'subscription.cancelled'
@@ -28,6 +29,12 @@ export interface NormalizedEvent {
   subscriptionRef?: string;
   paymentId?: string;
   amount?: Money;
+  // payment.refunded only — paymentId carries the refunded payment's provider ref
+  refundRef?: string;
+  refundAmountMinor?: number;
+  refundCurrency?: string;
+  isFull?: boolean;
+  chargedTotalMinor?: number;
   subscriptionPeriod?: { start: Date; end: Date };
   occurredAt: Date;
 }

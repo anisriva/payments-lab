@@ -122,6 +122,9 @@ export interface PaymentProvider {
   // Refunds
   createRefund?(input: RefundInput): Promise<{ providerRef: string; status: RefundStatus }>;
   getRefundStatus?(providerRef: string): Promise<RefundStatus>;
+  /** Resolves a charge-level ref (e.g. Stripe PaymentIntent) from the ref stored on the
+   * payment row (e.g. an invoice id), so refunds can match it. Default: null. */
+  resolveChargeRef?(paymentRef: string): Promise<string | null>;
 
   // Discounts
   createDiscount?(input: DiscountInput): Promise<{ providerRef: string; code: string }>;

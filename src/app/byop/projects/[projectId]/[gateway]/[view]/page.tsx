@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SSRPagination } from '@/components/common/navigation/pagination';
 import { StatusBadge } from '@/components/common/payments/status-badge';
+import { RefundedNote } from '@/components/common/payments/refunded-note';
 import { RefCell } from '@/components/common/payments/ref-cell';
 import { ProjectSelect } from '@/components/platform/projects/project-select';
 import { ProjectCard } from '@/components/platform/projects/project-card';
@@ -277,7 +278,7 @@ export default async function ByopGatewayPage({
                       <TableCell>{o.projectOfferingPrice.offering.name}</TableCell>
                       <TableCell>{o.buyerEmail}</TableCell>
                       <TableCell>{formatMoney(o.amount, o.currencyCode)}</TableCell>
-                      <TableCell><StatusBadge status={o.status} /></TableCell>
+                      <TableCell><StatusBadge status={o.status} /><RefundedNote payments={o.payments} status={o.status} /></TableCell>
                       <TableCell><RefCell value={o.providerOrderId} /></TableCell>
                       <TableCell>{o.createdAt.toLocaleString()}</TableCell>
                       <TableCell><RefreshProjectOrderButton projectId={projectId} id={o.id} /></TableCell>

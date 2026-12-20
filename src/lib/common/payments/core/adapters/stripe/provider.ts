@@ -270,6 +270,20 @@ export class StripeProvider extends BasePaymentProvider {
     }
   }
 
+  /** invoice id → PaymentIntent, so a refund (which names pi_…) can match a charge row recorded by in_… (D3). */
+  async resolveChargeRef(paymentRef: string): Promise<string | null> {
+    if (!paymentRef.startsWith('in_')) return null;
+    try {
+      const page = await this.request<{
+        data?: { status?: string; payment?: { payment_intent?: string } }[];
+      }>('GET', `/v1/invoice_payments?invoice=${encodeURIComponent(paymentRef)}`);
+      const paid = (page.data ?? []).find((p) => p.status === 'paid');
+      return paid?.payment?.payment_intent ?? null;
+    } catch {
+      return null; // best-effort — the charge row is still valid without it
+    }
+  }
+
   protected async doListWebhooks(): Promise<ProviderWebhook[]> {
     const webhooks: ProviderWebhook[] = [];
     let startingAfter: string | undefined;

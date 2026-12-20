@@ -15,11 +15,10 @@ Content-Type: application/x-www-form-urlencoded
 
 percent_off=0&duration=once
 
-### E-S7.2 Refunds Write probe — already fully refunded PaymentIntent (nothing can be refunded twice)
-# Expected: [REDACTED_CVV_CVC_2] more_permissions_required (no permission) vs [REDACTED_CVV_CVC_3] charge_already_refunded (present).
+### E-S7.2 Refunds Write probe — unknown PaymentIntent
 POST {{baseUrl}}/v1/refunds
 Authorization: Bearer {{creatorKey}}
 Stripe-Version: {{version}}
 Content-Type: application/x-www-form-urlencoded
 
-payment_intent=pi_3UofbURrtpjlwLuH1TfCac3p
+payment_intent=pi_folio_probe_does_not_exist

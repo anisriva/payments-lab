@@ -43,7 +43,13 @@ export const STRIPE_MANIFEST = defineManifest({
     'subscription.cancel': { supported: true },   // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
     'subscription.cancel_at_period_end': { supported: true },   // Step 4 — cancel_at_period_end=true
     // ── Refunds / discounts: researched ✅ (§1.3), no flow calls them yet ──
-    'refund.create': { supported: false },
+    'refund.create': {
+      supported: false,
+      manual: {
+        title: 'Refunds are issued from your Stripe dashboard',
+        steps: ['Refund the payment in Stripe → Payments → ⋯ → Refund; Folio records it automatically.'],
+      },
+    },
     'refund.read': { supported: false },
     'discount.create': { supported: false },
     'discount.apply': { supported: false },

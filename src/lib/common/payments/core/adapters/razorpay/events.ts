@@ -10,6 +10,8 @@ interface RazorpayEntity {
   receipt?: string;
   amount?: number;
   currency?: string;
+  payment_id?: string;
+  refund_status?: string;
   current_start?: number | null;
   current_end?: number | null;
   notes?: Record<string, string>;
@@ -22,6 +24,7 @@ interface RazorpayWebhookPayload {
     payment?: { entity?: RazorpayEntity };
     order?: { entity?: RazorpayEntity };
     subscription?: { entity?: RazorpayEntity };
+    refund?: { entity?: RazorpayEntity };
   };
 }
 
@@ -40,6 +43,7 @@ export function toNormalizedEvent(payload: unknown, headers: Record<string, stri
   const payment = body.payload?.payment?.entity;
   const order = body.payload?.order?.entity;
   const subscription = body.payload?.subscription?.entity;
+  const refund = body.payload?.refund?.entity;
 
   const event: NormalizedEvent = {
     providerEventId,
@@ -95,6 +99,14 @@ export function toNormalizedEvent(payload: unknown, headers: Record<string, stri
     case 'subscription.completed':
       event.type = rawType as NormalizedEventType;
       event.subscriptionRef = subscription?.id;
+      break;
+    case 'refund.processed':
+      event.type = 'payment.refunded';
+      event.paymentId = refund?.payment_id;
+      event.refundRef = refund?.id;
+      event.refundAmountMinor = refund?.amount;
+      event.refundCurrency = refund?.currency;
+      event.isFull = payment?.refund_status === 'full';
       break;
     default:
       event.type = 'ignored';

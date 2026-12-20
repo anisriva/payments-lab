@@ -5,6 +5,7 @@ import { ProjectDAO } from '@/lib/platform/dao/projects/project-dao';
 import { ProjectOfferingDAO } from '@/lib/project/dao/payments/project-offering-dao';
 import { ProjectOfferingPriceDAO } from '@/lib/project/dao/payments/project-offering-price-dao';
 import { ProjectPaymentDAO } from '@/lib/project/dao/payments/project-payment-dao';
+import { ProjectProviderEventDAO } from '@/lib/project/dao/payments/project-provider-event-dao';
 import { ProjectOrderDAO } from '@/lib/project/dao/payments/project-order-dao';
 import { ProjectSubscriptionDAO } from '@/lib/project/dao/payments/project-subscription-dao';
 import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
@@ -48,6 +49,7 @@ export class ProjectPaymentService {
   private offeringDAO: ProjectOfferingDAO;
   private offeringPriceDAO: ProjectOfferingPriceDAO;
   private paymentDAO: ProjectPaymentDAO;
+  private eventDAO: ProjectProviderEventDAO;
   private orderDAO: ProjectOrderDAO;
   private subscriptionDAO: ProjectSubscriptionDAO;
   private connectionDAO: ProjectPaymentConnectionDAO;
@@ -60,6 +62,7 @@ export class ProjectPaymentService {
     this.offeringDAO = new ProjectOfferingDAO(prisma);
     this.offeringPriceDAO = new ProjectOfferingPriceDAO(prisma);
     this.paymentDAO = new ProjectPaymentDAO(prisma);
+    this.eventDAO = new ProjectProviderEventDAO(prisma);
     this.orderDAO = new ProjectOrderDAO(prisma);
     this.subscriptionDAO = new ProjectSubscriptionDAO(prisma);
     this.connectionDAO = new ProjectPaymentConnectionDAO(prisma);
@@ -465,8 +468,11 @@ export class ProjectPaymentService {
             : null;
         if (!order || order.connectionId !== connectionId) return 'no matching order';
         const to = event.type === 'payment.succeeded' ? 'paid' : 'failed';
-        const updated = await this.applyOrderStatus(order, to, event.paymentId);
+        const updated = await this.applyOrderStatus(order, to, event.paymentId, event.amount);
         return `order ${order.id} → ${updated.status}`;
+      }
+      case 'payment.refunded': {
+        return this.applyRefund(event, connectionId);
       }
       case 'subscription.activated':
       case 'subscription.charged':
@@ -573,7 +579,79 @@ export class ProjectPaymentService {
     }
   }
 
-  private async applyOrderStatus(order: ProjectOrder, to: 'pending' | 'paid' | 'failed' | 'refunded', paymentId?: string): Promise<ProjectOrder> {
+  /** Saves the adapter-resolved charge ref on a recorded payment (D3). Called by the webhook service. */
+  async setChargeRef(providerPaymentId: string, chargeRef: string): Promise<void> {
+    await this.paymentDAO.setProviderChargeRef(providerPaymentId, chargeRef);
+  }
+
+  /** payment.refunded — ledger row + order status (spec 1.3.2-5). */
+  private async applyRefund(event: NormalizedEvent, connectionId: string): Promise<string> {
+    const ref = event.paymentId;
+    if (!ref || !event.refundRef) return 'refund event without refs';
+
+    const original = await this.paymentDAO.findByProviderRef(ref);
+    if (!original) return `refund for unknown payment ${ref}`;
+
+    // BYOP scope: the refunded payment must belong to this connection
+    const owner = original.projectOrderId
+      ? (await this.orderDAO.findById(original.projectOrderId))?.connectionId
+      : original.projectSubscriptionId
+        ? (await this.subscriptionDAO.findById(original.projectSubscriptionId))?.connectionId
+        : undefined;
+    if (owner !== connectionId) return `refund for unknown payment ${ref}`;
+
+    if (await this.paymentDAO.findByProviderPaymentId(event.refundRef)) {
+      return 'refund already recorded';
+    }
+
+    // Amount in the original row's currency: same-currency refund → −event amount;
+    // cross-currency (MoR) → full = −original, partial = prorated by the charged total.
+    let amount: number | null = null;
+    if (event.refundCurrency && event.refundCurrency === original.currencyCode && event.refundAmountMinor != null) {
+      amount = -event.refundAmountMinor;
+    } else if (event.isFull) {
+      amount = -original.amount;
+    } else if (event.refundAmountMinor != null) {
+      const chargedTotal = event.chargedTotalMinor ?? await this.chargedTotalFor(original.provider, original.providerPaymentId, connectionId);
+      if (chargedTotal && chargedTotal > 0) {
+        amount = -Math.round(original.amount * event.refundAmountMinor / chargedTotal);
+      }
+    }
+    if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
+
+    await this.paymentDAO.create({
+      projectId: original.projectId,
+      kind: 'refund',
+      provider: original.provider,
+      providerPaymentId: event.refundRef,
+      refundOfPaymentId: original.id,
+      amount,
+      currencyCode: original.currencyCode,
+      projectOrderId: original.projectOrderId,
+      projectSubscriptionId: original.projectSubscriptionId,
+    });
+
+    if (original.projectOrderId && (await this.paymentDAO.sumForOrder(original.projectOrderId)) <= 0) {
+      await this.orderDAO.updateIfStatus(original.projectOrderId, paymentFromStates('refunded'), { status: 'refunded' });
+    }
+    return `refund ${event.refundRef} recorded (${amount})`;
+  }
+
+  /** For a currency-mismatched partial refund (MoR): the charged total in the refund's
+   * currency is read from the stored payment.succeeded event that recorded this payment. */
+  private async chargedTotalFor(provider: DbProvider, paymentRef: string, connectionId: string): Promise<number | null> {
+    for (const row of await this.eventDAO.rawBodiesForType(provider, 'payment.succeeded', connectionId)) {
+      try {
+        const data = (JSON.parse(row.rawBody) as { data?: { payment_id?: string; total_amount?: number } }).data;
+        if (data?.payment_id === paymentRef && typeof data.total_amount === 'number') {
+          return data.total_amount;
+        }
+      } catch { /* malformed stored body — skip */ }
+    }
+    return null;
+  }
+
+  private async applyOrderStatus(order: ProjectOrder, to: 'pending' | 'paid' | 'failed' | 'refunded', paymentId?: string, amount?: { amountMinor: number; currency: string }): Promise<ProjectOrder> {
     if (!canMovePayment(order.status, to)) return order;
     if (to === 'paid') {
       return this.prisma.$transaction(async (tx) => {
@@ -586,7 +664,8 @@ export class ProjectPaymentService {
         if (paymentId && !(await txPaymentDAO.findByProviderPaymentId(paymentId))) {
           await txPaymentDAO.create({
             projectId: order.projectId, kind: 'order', provider: order.provider,
-            providerPaymentId: paymentId, amount: order.amount, currencyCode: order.currencyCode,
+            providerPaymentId: paymentId, amount: amount?.amountMinor ?? order.amount,
+            currencyCode: amount?.currency ?? order.currencyCode,
             projectOrderId: order.id,
           });
         }

@@ -97,6 +97,8 @@ export interface PlatformPaymentCreateInput {
   provider: PaymentProvider;
   environment: PaymentEnvironment;
   providerPaymentId: string;
+  providerChargeRef?: string | null;
+  refundOfPaymentId?: string | null;
   amount: number;
   currencyCode: string;
   platformOrderId?: string | null;

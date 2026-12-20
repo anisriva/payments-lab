@@ -84,4 +84,14 @@ export class PlatformProviderEventDAO {
       Prisma.PlatformProviderEventOrderByWithRelationInput
     >(this.prisma.platformProviderEvent, { where, orderBy, pagination, select: providerEventListSelect });
   }
+
+  /** Raw bodies of one event type (e.g. for finding a charge total inside a stored payload). */
+  async rawBodiesForType(provider: PaymentProvider, eventType: string): Promise<{ rawBody: string }[]> {
+    return this.prisma.platformProviderEvent.findMany({
+      where: { provider, eventType },
+      select: { rawBody: true },
+      orderBy: { receivedAt: 'desc' },
+      take: 200,
+    });
+  }
 }

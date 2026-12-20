@@ -4,6 +4,14 @@ import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, PlatformOrder, PaymentStatus, Prisma } from '@/generated/prisma';
 import type { PlatformOrderCreateInput, PlatformOrderUpdateInput, PlatformOrderListOptions } from './types';
 
+const platformOrderListInclude = {
+  payments: { select: { kind: true, amount: true, currencyCode: true } },
+} satisfies Prisma.PlatformOrderInclude;
+
+export type PlatformOrderWithPayments = Prisma.PlatformOrderGetPayload<{
+  include: typeof platformOrderListInclude;
+}>;
+
 export class PlatformOrderDAO {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
@@ -43,7 +51,7 @@ export class PlatformOrderDAO {
     }
   }
 
-  async list(options: PlatformOrderListOptions = {}): Promise<PaginationResult<PlatformOrder>> {
+  async list(options: PlatformOrderListOptions = {}): Promise<PaginationResult<PlatformOrderWithPayments>> {
     const { pagination, sort, filters = {} } = options;
 
     const where: Prisma.PlatformOrderWhereInput = {
@@ -56,9 +64,9 @@ export class PlatformOrderDAO {
       : { createdAt: 'desc' };
 
     return paginate<
-      PlatformOrder,
+      PlatformOrderWithPayments,
       Prisma.PlatformOrderWhereInput,
       Prisma.PlatformOrderOrderByWithRelationInput
-    >(this.prisma.platformOrder, { where, orderBy, pagination });
+    >(this.prisma.platformOrder, { where, orderBy, pagination, include: platformOrderListInclude });
   }
 }

@@ -6,6 +6,7 @@ import type { ProjectOrderCreateInput, ProjectOrderUpdateInput, ProjectOrderList
 
 const projectOrderListInclude = {
   projectOfferingPrice: { include: { offering: true } },
+  payments: { select: { kind: true, amount: true, currencyCode: true } },
 } satisfies Prisma.ProjectOrderInclude;
 
 export type ProjectOrderWithOffering = Prisma.ProjectOrderGetPayload<{

@@ -16,6 +16,7 @@ import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-
 import { PaymentConnectionNotFoundError } from '@/lib/project/services/payments/errors';
 import { ProjectNotFoundError } from '@/lib/platform/services/projects/errors';
 import { ProviderEventNotFoundError, UnsupportedWebhookProviderError } from './errors';
+import { log } from '@/lib/common/utils';
 import type { PaginationInput } from '@/types/common/pagination';
 
 export type WebhookTarget = { kind: 'platform' } | { kind: 'project'; projectId: string };
@@ -85,12 +86,13 @@ export class PaymentWebhookService {
 
     // 4–6. Dedupe, store, apply
     return target.kind === 'platform'
-      ? this.ingestPlatformEvent(provider as DbProvider, event, { headers, rawBody })
-      : this.ingestProjectEvent(provider as DbProvider, connectionId!, event, { headers, rawBody }, connectionEnabled);
+      ? this.ingestPlatformEvent(provider as DbProvider, adapter, event, { headers, rawBody })
+      : this.ingestProjectEvent(provider as DbProvider, connectionId!, adapter, event, { headers, rawBody }, connectionEnabled);
   }
 
   private async ingestPlatformEvent(
     provider: DbProvider,
+    adapter: PaymentProvider,
     event: ReturnType<PaymentProvider['parseWebhook']>,
     raw: { headers: Record<string, string>; rawBody: string },
   ): Promise<'processed' | 'duplicate'> {
@@ -121,6 +123,7 @@ export class PaymentWebhookService {
     try {
       const note = await this.platformPaymentService.applyEvent(event);
       await this.platformEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'platform');
       return 'processed';
     } catch (e) {
       await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
@@ -131,6 +134,7 @@ export class PaymentWebhookService {
   private async ingestProjectEvent(
     provider: DbProvider,
     connectionId: string,
+    adapter: PaymentProvider,
     event: ReturnType<PaymentProvider['parseWebhook']>,
     raw: { headers: Record<string, string>; rawBody: string },
     connectionEnabled: boolean,
@@ -168,10 +172,32 @@ export class PaymentWebhookService {
     try {
       const note = await this.projectPaymentService.applyEvent(event, connectionId);
       await this.projectEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'project');
       return 'processed';
     } catch (e) {
       await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;
+    }
+  }
+
+  /** Charge-level ref for refund matching (D3) — resolved by the adapter after the ledger
+   * row commits, best-effort, never fails the event. */
+  private async recordChargeRef(
+    adapter: PaymentProvider,
+    event: ReturnType<PaymentProvider['parseWebhook']>,
+    audience: 'platform' | 'project',
+  ): Promise<void> {
+    if (!event.paymentId || (event.type !== 'payment.succeeded' && event.type !== 'subscription.charged')) return;
+    try {
+      const ref = await adapter.resolveChargeRef?.(event.paymentId);
+      if (!ref) return;
+      if (audience === 'platform') {
+        await this.platformPaymentService.setChargeRef(event.paymentId, ref);
+      } else {
+        await this.projectPaymentService.setChargeRef(event.paymentId, ref);
+      }
+    } catch (e) {
+      log(`recordChargeRef: could not resolve charge ref for ${event.paymentId}`, e, 'warn');
     }
   }
 
@@ -183,6 +209,7 @@ export class PaymentWebhookService {
     try {
       const note = await this.platformPaymentService.applyEvent(event);
       await this.platformEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'platform');
     } catch (e) {
       await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;
@@ -201,6 +228,7 @@ export class PaymentWebhookService {
     try {
       const note = await this.projectPaymentService.applyEvent(event, row.connectionId);
       await this.projectEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'project');
     } catch (e) {
       await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;

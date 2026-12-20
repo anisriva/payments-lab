@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { PrismaClient, PlatformOrder, PlatformPlanPrice, PlatformSubscription, MarketKey } from '@/generated/prisma';
+import type { PrismaClient, PlatformOrder, PlatformPlanPrice, PlatformSubscription, MarketKey, PaymentProvider as DbProvider } from '@/generated/prisma';
 import { PlatformPlanPriceDAO } from '@/lib/platform/dao/payments/platform-plan-price-dao';
 import { PlatformSubscriptionDAO } from '@/lib/platform/dao/payments/platform-subscription-dao';
 import { PlatformOrderDAO } from '@/lib/platform/dao/payments/platform-order-dao';
 import { PlatformOfferingDAO, PlatformOfferingPriceDAO } from '@/lib/platform/dao/payments/platform-offering-dao';
 import { PlatformPaymentDAO } from '@/lib/platform/dao/payments/platform-payment-dao';
+import { PlatformProviderEventDAO } from '@/lib/platform/dao/payments/platform-provider-event-dao';
 import { ensurePlanRef } from '@/lib/common/services/payments/provider-plan-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
 import { CountryService } from '@/lib/common/services/catalog/country-service';
@@ -74,6 +75,7 @@ export class PlatformPaymentService {
   private offeringDAO: PlatformOfferingDAO;
   private offeringPriceDAO: PlatformOfferingPriceDAO;
   private paymentDAO: PlatformPaymentDAO;
+  private eventDAO: PlatformProviderEventDAO;
   private providerRulesService: ProviderRulesService;
   private countryService: CountryService;
 
@@ -84,6 +86,7 @@ export class PlatformPaymentService {
     this.offeringDAO = new PlatformOfferingDAO(prisma);
     this.offeringPriceDAO = new PlatformOfferingPriceDAO(prisma);
     this.paymentDAO = new PlatformPaymentDAO(prisma);
+    this.eventDAO = new PlatformProviderEventDAO(prisma);
     this.providerRulesService = new ProviderRulesService(prisma);
     this.countryService = new CountryService(prisma);
   }
@@ -596,8 +599,11 @@ export class PlatformPaymentService {
           return 'reference/provider ref mismatch';
         }
         const to = event.type === 'payment.succeeded' ? 'paid' : 'failed';
-        const updated = await this.applyOrderStatus(order, to, event.paymentId);
+        const updated = await this.applyOrderStatus(order, to, event.paymentId, event.amount);
         return `order ${order.id} → ${updated.status}`;
+      }
+      case 'payment.refunded': {
+        return this.applyRefund(event);
       }
       case 'subscription.activated':
       case 'subscription.charged':
@@ -682,10 +688,76 @@ export class PlatformPaymentService {
     }
   }
 
+  /** Saves the adapter-resolved charge ref on a recorded payment (D3). Called by the webhook service. */
+  async setChargeRef(providerPaymentId: string, chargeRef: string): Promise<void> {
+    await this.paymentDAO.setProviderChargeRef(providerPaymentId, chargeRef);
+  }
+
+  /** payment.refunded — ledger row + order status (spec 1.3.2-5). */
+  private async applyRefund(event: NormalizedEvent): Promise<string> {
+    const ref = event.paymentId;
+    if (!ref || !event.refundRef) return 'refund event without refs';
+
+    const original = await this.paymentDAO.findByProviderRef(ref);
+    if (!original) return `refund for unknown payment ${ref}`;
+
+    if (await this.paymentDAO.findByProviderPaymentId(event.refundRef)) {
+      return 'refund already recorded';
+    }
+
+    // Amount in the original row's currency: same-currency refund → −event amount;
+    // cross-currency (MoR) → full = −original, partial = prorated by the charged total.
+    let amount: number | null = null;
+    if (event.refundCurrency && event.refundCurrency === original.currencyCode && event.refundAmountMinor != null) {
+      amount = -event.refundAmountMinor;
+    } else if (event.isFull) {
+      amount = -original.amount;
+    } else if (event.refundAmountMinor != null) {
+      const chargedTotal = event.chargedTotalMinor ?? await this.chargedTotalFor(original.provider, original.providerPaymentId);
+      if (chargedTotal && chargedTotal > 0) {
+        amount = -Math.round(original.amount * event.refundAmountMinor / chargedTotal);
+      }
+    }
+    if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
+
+    await this.paymentDAO.create({
+      kind: 'refund',
+      projectId: original.projectId,
+      provider: original.provider,
+      environment: original.environment,
+      providerPaymentId: event.refundRef,
+      refundOfPaymentId: original.id,
+      amount,
+      currencyCode: original.currencyCode,
+      platformOrderId: original.platformOrderId,
+      platformSubscriptionId: original.platformSubscriptionId,
+    });
+
+    if (original.platformOrderId && (await this.paymentDAO.sumForOrder(original.platformOrderId)) <= 0) {
+      await this.orderDAO.updateIfStatus(original.platformOrderId, paymentFromStates('refunded'), { status: 'refunded' });
+    }
+    return `refund ${event.refundRef} recorded (${amount})`;
+  }
+
+  /** For a currency-mismatched partial refund (MoR): the charged total in the refund's
+   * currency is read from the stored payment.succeeded event that recorded this payment. */
+  private async chargedTotalFor(provider: DbProvider, paymentRef: string): Promise<number | null> {
+    for (const row of await this.eventDAO.rawBodiesForType(provider, 'payment.succeeded')) {
+      try {
+        const data = (JSON.parse(row.rawBody) as { data?: { payment_id?: string; total_amount?: number } }).data;
+        if (data?.payment_id === paymentRef && typeof data.total_amount === 'number') {
+          return data.total_amount;
+        }
+      } catch { /* malformed stored body — skip */ }
+    }
+    return null;
+  }
+
   private async applyOrderStatus(
     order: PlatformOrder,
     to: 'pending' | 'paid' | 'failed' | 'refunded',
     paymentId?: string,
+    amount?: { amountMinor: number; currency: string },
   ): Promise<PlatformOrder> {
     // 1. No-op if transition not allowed
     if (!canMovePayment(order.status, to)) return order;
@@ -717,8 +789,8 @@ export class PlatformPaymentService {
             provider: order.provider,
             environment: order.environment,
             providerPaymentId: paymentId,
-            amount: order.amount,
-            currencyCode: order.currencyCode,
+            amount: amount?.amountMinor ?? order.amount,
+            currencyCode: amount?.currency ?? order.currencyCode,
             projectId: order.projectId,
             platformOrderId: order.id,
           });

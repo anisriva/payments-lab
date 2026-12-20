@@ -39,7 +39,13 @@ export const RAZORPAY_MANIFEST = defineManifest({
     'subscription.read': { supported: true },
     'subscription.cancel': { supported: true },
     'subscription.cancel_at_period_end': { supported: true },
-    'refund.create': OFF,
+    'refund.create': {
+      supported: false,
+      manual: {
+        title: 'Refunds are issued from your Razorpay dashboard',
+        steps: ['Refund the payment in Razorpay → Transactions → Payments → Refund; Folio records it automatically.'],
+      },
+    },
     'refund.read': OFF,
     'discount.create': OFF,
     'discount.apply': OFF,
