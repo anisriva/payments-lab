@@ -1,0 +1,25 @@
+@baseUrl = https://api.stripe.com
+@creatorKey = {{$dotenv STRIPE_RESTRICTED_KEY}}
+@version = 2026-11-18.endive
+
+# E-S7 — can Folio check a write permission without creating anything?
+# Run once with the current key (no Coupons / Refunds permission), then again after adding
+# Coupons Write + Refunds Write to the same key.
+# Wanted: missing permission → 403 more_permissions_required; present → 400 (validation), nothing created.
+
+### E-S7.1 Coupons Write probe — percent_off=0 is invalid
+POST {{baseUrl}}/v1/coupons
+Authorization: Bearer {{creatorKey}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+percent_off=0&duration=once
+
+### E-S7.2 Refunds Write probe — already fully refunded PaymentIntent (nothing can be refunded twice)
+# Expected: [REDACTED_CVV_CVC_2] more_permissions_required (no permission) vs [REDACTED_CVV_CVC_3] charge_already_refunded (present).
+POST {{baseUrl}}/v1/refunds
+Authorization: Bearer {{creatorKey}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+payment_intent=pi_3UofbURrtpjlwLuH1TfCac3p
