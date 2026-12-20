@@ -24,6 +24,7 @@ import { checkoutReturnUrl } from '@/lib/common/services/payments/payment-config
 import { getPaymentEnvironment } from '@/config/payments/env';
 import { currencyAllowed } from '@/lib/common/payments/core/coverage';
 import { supports } from '@/lib/common/payments/core/contracts/features';
+import { getManifest } from '@/lib/common/payments/core/registry.server';
 import { InvalidPaymentSignatureError, PaymentCapabilityNotSupportedError } from '@/lib/common/payments/core/errors';
 import type { CheckoutInstruction } from '@/lib/common/payments/core/contracts/checkout';
 import type { NormalizedEvent } from '@/lib/common/payments/core/contracts/events';
@@ -604,18 +605,21 @@ export class ProjectPaymentService {
       return 'refund already recorded';
     }
 
-    // Amount in the original row's currency: same-currency refund → −event amount;
-    // cross-currency (MoR) → full = −original, partial = prorated by the charged total.
+    // Amount (spec 1.3.2, corrected): a merchant-of-record refunds the tax-inclusive
+    // charge while our row is net of tax — always derive from the original row.
+    // Non-MoR rows hold what the buyer paid → −event amount (currency must match).
     let amount: number | null = null;
-    if (event.refundCurrency && event.refundCurrency === original.currencyCode && event.refundAmountMinor != null) {
-      amount = -event.refundAmountMinor;
-    } else if (event.isFull) {
-      amount = -original.amount;
-    } else if (event.refundAmountMinor != null) {
-      const chargedTotal = event.chargedTotalMinor ?? await this.chargedTotalFor(original.provider, original.providerPaymentId, connectionId);
-      if (chargedTotal && chargedTotal > 0) {
-        amount = -Math.round(original.amount * event.refundAmountMinor / chargedTotal);
+    if (getManifest(original.provider).facts.merchantOfRecord) {
+      if (event.isFull) {
+        amount = -original.amount;
+      } else if (event.refundAmountMinor != null) {
+        const chargedTotal = event.chargedTotalMinor ?? await this.chargedTotalFor(original.provider, original.providerPaymentId, connectionId);
+        if (chargedTotal && chargedTotal > 0) {
+          amount = -Math.round(original.amount * event.refundAmountMinor / chargedTotal);
+        }
       }
+    } else if (event.refundCurrency === original.currencyCode && event.refundAmountMinor != null) {
+      amount = -event.refundAmountMinor;
     }
     if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
 
