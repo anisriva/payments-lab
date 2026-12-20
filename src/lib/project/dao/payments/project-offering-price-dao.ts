@@ -18,6 +18,10 @@ export class ProjectOfferingPriceDAO {
     return this.prisma.projectOfferingPrice.findMany({ where: { offeringId, isActive: true } });
   }
 
+  async listForOfferings(offeringIds: string[]): Promise<ProjectOfferingPrice[]> {
+    return this.prisma.projectOfferingPrice.findMany({ where: { offeringId: { in: offeringIds }, isActive: true } });
+  }
+
   /** Default price (marketId null) or the market's own row. */
   async resolveForMarket(offeringId: string, marketId: string | null): Promise<ProjectOfferingPriceWithOffering | null> {
     const prices = await this.prisma.projectOfferingPrice.findMany({

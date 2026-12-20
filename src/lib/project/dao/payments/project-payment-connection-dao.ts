@@ -119,6 +119,13 @@ export class ProjectPaymentConnectionDAO {
     return count > 0;
   }
 
+  async listAllByProject(projectId: string): Promise<ProjectPaymentConnectionSafe[]> {
+    return await this.prisma.projectPaymentConnection.findMany({
+      where: { projectId },
+      select: projectPaymentConnectionSafeSelect,
+    });
+  }
+
   async listEnabledByProject(projectId: string): Promise<ProjectPaymentConnectionSafe[]> {
     return await this.prisma.projectPaymentConnection.findMany({
       where: { projectId, isEnabled: true },

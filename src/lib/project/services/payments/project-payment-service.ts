@@ -77,20 +77,31 @@ export class ProjectPaymentService {
   }
 
   async listOfferingsForSetup(projectId: string, pagination?: PaginationInput) {
-    const result = await this.offeringDAO.listByProject(projectId, { pagination });
-    const connections = await this.connectionDAO.listEnabledByProject(projectId);
+    const [result, connections] = await Promise.all([
+      this.offeringDAO.listByProject(projectId, { pagination }),
+      this.connectionDAO.listAllByProject(projectId),
+    ]);
     const byId = new Map(connections.map((c) => [c.id, c.provider]));
-    const prices = await Promise.all(result.data.map((o) => this.offeringPriceDAO.listForOffering(o.id)));
+    const allPrices = await this.offeringPriceDAO.listForOfferings(result.data.map((o) => o.id));
+    const pricesByOffering = new Map<string, typeof allPrices>();
+    for (const p of allPrices) {
+      const list = pricesByOffering.get(p.offeringId) ?? [];
+      list.push(p);
+      pricesByOffering.set(p.offeringId, list);
+    }
     return {
       ...result,
-      data: result.data.map((o, i) => ({
-        ...o,
-        prices: prices[i],
-        providerRefs: prices[i].flatMap((pr) =>
-          Object.entries((pr.providerPlanRefs ?? {}) as Record<string, string>).map(
-            ([connectionId, providerRef]) => ({ scope: connectionId, provider: byId.get(connectionId) ?? connectionId, providerRef }),
-          )),
-      })),
+      data: result.data.map((o) => {
+        const prices = pricesByOffering.get(o.id) ?? [];
+        return {
+          ...o,
+          prices,
+          providerRefs: prices.flatMap((pr) =>
+            Object.entries((pr.providerPlanRefs ?? {}) as Record<string, string>).map(
+              ([connectionId, providerRef]) => ({ scope: connectionId, provider: byId.get(connectionId) ?? connectionId, providerRef }),
+            )),
+        };
+      }),
     };
   }
 

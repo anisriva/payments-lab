@@ -55,18 +55,6 @@ export default async function ByopGatewayPage({
   const paymentService = new ProjectPaymentService(prisma);
 
   const countryService = new CountryService(prisma);
-  const [project, projects, countries] = await Promise.all([
-    projectService.getProject(projectId).catch(() => null),
-    projectService.listProjects(),
-    countryService.listCountries(),
-  ]);
-  if (!project) notFound();
-  const projectCurrency = (await countryService.getCountry(project.countryCode)).currencyCode;
-
-  const buyer = typeof query.buyer === 'string' && query.buyer ? query.buyer : 'buyer@test.com';
-  const opage = parsePositivePage(query.opage);
-  const spage = parsePositivePage(query.spage);
-
   const PROVIDER_LABELS: Record<string, string> = { dodo: 'Dodo Payments', stripe: 'Stripe', paypal: 'PayPal' };
   const manifests = listManifests('project');
   const providers = manifests.map((m) => ({ key: m.key, label: m.brand.name, implemented: true as const, manifest: m }));
@@ -78,9 +66,20 @@ export default async function ByopGatewayPage({
       : null;
   if (!caps) notFound();
 
-  const href = (v: string) => `/byop/projects/${projectId}/${gateway}/${v}?buyer=${encodeURIComponent(buyer)}`;
+  const [project, projects, countries, connection] = await Promise.all([
+    projectService.getProject(projectId).catch(() => null),
+    projectService.listProjects(),
+    countryService.listCountries(),
+    caps.implemented ? connectionService.getForProject(projectId, gateway) : Promise.resolve(null),
+  ]);
+  if (!project) notFound();
+  const projectCurrency = (await countryService.getCountry(project.countryCode)).currencyCode;
 
-  const connection = caps.implemented ? await connectionService.getForProject(projectId, gateway) : null;
+  const buyer = typeof query.buyer === 'string' && query.buyer ? query.buyer : 'buyer@test.com';
+  const opage = parsePositivePage(query.opage);
+  const spage = parsePositivePage(query.spage);
+
+  const href = (v: string) => `/byop/projects/${projectId}/${gateway}/${v}?buyer=${encodeURIComponent(buyer)}`;
   const webhookUrl = `${getAppBaseUrl()}/api/webhooks/project/${projectId}/${gateway}`;
 
   const supported = caps.manifest ? countryAllowed(coveredValues(caps.manifest).receivers, project.countryCode) : false;
@@ -178,7 +177,7 @@ export default async function ByopGatewayPage({
                   </div>
                   {connection.validationReport != null && (
                     <div className="space-y-1">
-                      <p className="text-sm font-medium">Last validation{connection.validatedAt ? ` · ${connection.validatedAt.toLocaleString()}` : ''}</p>
+                      <p className="text-sm font-medium">Last validation{connection.isEnabled ? '' : ' (before disconnect)'}{connection.validatedAt ? ` · ${connection.validatedAt.toLocaleString()}` : ''}</p>
                       <ValidationChecklist report={connection.validationReport as unknown as import('@/lib/common/payments/core/connection-checks').ValidationReport} />
                     </div>
                   )}
