@@ -77,6 +77,8 @@ export const RAZORPAY_MANIFEST = defineManifest({
       'subscription.cancelled',
       'subscription.halted',
       'subscription.completed',
+      'refund.processed',
+      'refund.failed',
     ],
   },
 });

@@ -59,6 +59,8 @@ export const DODO_MANIFEST = defineManifest({
       'subscription.past_due',
       'subscription.cancelled',
       'subscription.expired',
+      'refund.succeeded',
+      'refund.failed',
       // subscription.failed is not subscribed: a failed attempt doesn't end the checkout session (IMPL-DODO §1.4)
     ],
   },

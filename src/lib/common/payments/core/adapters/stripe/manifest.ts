@@ -72,6 +72,9 @@ export const STRIPE_MANIFEST = defineManifest({
       'invoice.paid',
       'customer.subscription.updated',
       'customer.subscription.deleted',
+      'refund.created',
+      'refund.updated',
+      'refund.failed',
     ],
   },
 });
