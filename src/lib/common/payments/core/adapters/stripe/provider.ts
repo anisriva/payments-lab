@@ -3,16 +3,20 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { BasePaymentProvider } from '../../base-provider';
+import { encodeReference } from '../../reference';
 import { toNormalizedEvent } from './events';
 import { STRIPE_MANIFEST } from './manifest';
 import { STRIPE_CREDENTIALS } from './credentials';
 import type {
   CredentialCheck,
+  OneTimeCheckoutInput,
   PaymentEnvironment,
+  PaymentStatusResult,
   ProviderWebhook,
   WebhookInput,
 } from '../../contracts/provider';
 import type { NormalizedEvent } from '../../contracts/events';
+import type { CheckoutStart } from '../../contracts/checkout';
 
 const API = 'https://api.stripe.com';
 const STRIPE_VERSION = '2026-11-18.endive';
@@ -126,6 +130,43 @@ export class StripeProvider extends BasePaymentProvider {
 
   protected toNormalizedEvent(payload: unknown, headers: Record<string, string>): NormalizedEvent {
     return toNormalizedEvent(payload, headers);
+  }
+
+  protected async doCreateOneTimeCheckout(input: OneTimeCheckoutInput): Promise<CheckoutStart> {
+    const ref = encodeReference(input.reference); // client_reference_id + metadata.folio_ref (§1.7)
+    const session = await this.request<{ id?: string; url?: string }>(
+      'POST',
+      '/v1/checkout/sessions',
+      {
+        mode: 'payment',
+        line_items: [{
+          quantity: 1,
+          price_data: { // no catalog object for one-time (E4.1)
+            currency: input.amount.currency.toLowerCase(),
+            unit_amount: input.amount.amountMinor,
+            product_data: { name: input.description },
+          },
+        }],
+        client_reference_id: ref,
+        metadata: { folio_ref: ref, ...input.context },
+        payment_intent_data: { metadata: { folio_ref: ref } },
+        customer_email: input.buyer?.email,
+        success_url: input.returnUrl,
+        cancel_url: input.returnUrl,
+      },
+      `folio:${ref}:checkout`,
+    );
+    return { providerRef: session.id, instruction: { kind: 'redirect', url: session.url ?? '' } };
+  }
+
+  protected async doGetPaymentStatus(providerRef: string): Promise<PaymentStatusResult> {
+    const session = await this.request<{ payment_status?: string; status?: string; payment_intent?: string }>(
+      'GET',
+      `/v1/checkout/sessions/${providerRef}`,
+    );
+    if (session.payment_status === 'paid') return { status: 'paid', paymentId: session.payment_intent };
+    if (session.status === 'expired') return { status: 'failed' };
+    return { status: 'pending' };
   }
 
   protected async doListWebhooks(): Promise<ProviderWebhook[]> {

@@ -19,10 +19,10 @@ export const STRIPE_MANIFEST = defineManifest({
     'credentials.verify': { supported: true },              // Step 2 — GET /v1/webhook_endpoints?limit=1
     'webhook.verify': { supported: true },                  // Step 2 — Stripe-Signature, HMAC-SHA256
     // ── One-time payments ──
-    'checkout.one_time': { supported: false },   // Step 3 — Checkout mode=payment
-    'checkout.custom_amount': { supported: false },   // Step 3 — line_items[].price_data
+    'checkout.one_time': { supported: true },   // Step 3 — Checkout mode=payment
+    'checkout.custom_amount': { supported: true },   // Step 3 — line_items[].price_data
     'checkout.client_confirmation': { supported: false },   // redirect; the return page polls
-    'payment.read': { supported: false },   // Step 3 — GET /v1/checkout/sessions/{id}
+    'payment.read': { supported: true },   // Step 3 — GET /v1/checkout/sessions/{id}
     // ── Subscription plans (Product + Price, design A) ──
     'subscription_plan.create': { supported: false },   // Step 4 — POST /v1/products, then POST /v1/prices
     'subscription_plan.update': { supported: false },   // Step 4 — product name
