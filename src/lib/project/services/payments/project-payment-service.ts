@@ -156,7 +156,27 @@ export class ProjectPaymentService {
   ): Promise<ProjectOffering> {
     const offering = await this.offeringDAO.findById(offeringId);
     if (!offering || offering.projectId !== projectId) throw new OfferingNotFoundError(offeringId);
-    return this.offeringDAO.update(offeringId, data);
+    const updated = await this.offeringDAO.update(offeringId, data);
+
+    // Propagate the same fields to every provider plan object (name → { name }, isActive → { active }).
+    // Providers without subscription_plan.update are skipped — their manifest carries the manual step.
+    const planUpdate = {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.isActive !== undefined && { active: data.isActive }),
+    };
+    if (Object.keys(planUpdate).length > 0) {
+      for (const price of await this.offeringPriceDAO.listForOffering(offeringId)) {
+        const refs = price.providerPlanRefs;
+        if (!refs || typeof refs !== 'object') continue;
+        for (const [connectionId, ref] of Object.entries(refs as Record<string, unknown>)) {
+          if (typeof ref !== 'string' || ref.length === 0) continue;
+          const { adapter } = await this.connectionService.getAdapter(connectionId, { requireEnabled: false });
+          if (!supports(adapter.manifest, 'subscription_plan.update')) continue;
+          await adapter.updateSubscriptionPlan!(ref, planUpdate);
+        }
+      }
+    }
+    return updated;
   }
 
   async deleteOffering(projectId: string, offeringId: string): Promise<void> {
