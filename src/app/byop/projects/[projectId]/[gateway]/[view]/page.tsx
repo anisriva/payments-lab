@@ -157,7 +157,7 @@ export default async function ByopGatewayPage({
                     <StatusBadge status={connection.isEnabled ? 'verified' : 'disabled'} />
                     <span className="font-mono text-xs">{connection.displayHint}</span>
                     <RevalidateButton projectId={projectId} connectionId={connection.id} />
-                    <DisconnectDialogButton projectId={projectId} connectionId={connection.id} />
+                    <DisconnectDialogButton projectId={projectId} connectionId={connection.id} provider={gateway} />
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium">Webhook</p>

@@ -36,6 +36,9 @@ export interface ConnectionCheckContext {
     /** The provider sets the secret itself and we don't hold one — an existing endpoint at our URL
      * must be replaced so the create call returns a fresh secret. */
     secretMissing?: boolean;
+    /** The connection's stored webhookRef, passed only for provider-secret providers — a match with a
+     * different id means the stored secret belongs to another endpoint, so it is replaced. */
+    knownRef?: string | null;
   };
 }
 
@@ -164,7 +167,8 @@ export async function runConnectionChecks(
     const input = { url: context.webhook.url, secret: context.webhook.secret, events: manifest.webhook.events };
     const existing = adapter.listWebhooks ? await adapter.listWebhooks() : [];
     let match = existing.find((w: ProviderWebhook) => w.url === input.url);
-    if (match && context.webhook.secretMissing) {
+    const stale = context.webhook.knownRef != null && match !== undefined && match.id !== context.webhook.knownRef;
+    if (match && (context.webhook.secretMissing || stale)) {
       await removeWebhook(adapter, match.id, { url: input.url, secret: input.secret });
       match = undefined;
     }

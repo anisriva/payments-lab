@@ -60,6 +60,7 @@ export class ProjectPaymentConnectionDAO {
     environment: PaymentEnvironment;
     isEnabled: boolean;
     credentialsEnc: string;
+    webhookRef: string | null;
   } | null> {
     return await this.prisma.projectPaymentConnection.findUnique({
       where: { id },
@@ -70,6 +71,7 @@ export class ProjectPaymentConnectionDAO {
         environment: true,
         isEnabled: true,
         credentialsEnc: true,
+        webhookRef: true,
       },
     });
   }

@@ -83,11 +83,18 @@ export class ProjectPaymentConnectionService {
     const url = webhookUrlFor({ kind: 'project', projectId }, provider, getAppBaseUrl());
 
     const credentialModule = getCredentials(provider);
-    const secretMissing = credentialModule.providerSet.includes('webhookSecret') && !runtime.webhookSecret;
+    const providerSetSecret = credentialModule.providerSet.includes('webhookSecret');
+    const secretMissing = providerSetSecret && !runtime.webhookSecret;
     const { report, webhook, providerSecret } = await runConnectionChecks(adapter, {
       rules: rule,
       receiverCountry: project.countryCode,
-      webhook: { url, secret: runtime.webhookSecret, secretMissing, isPublicBaseUrl: isPublicBaseUrl() },
+      webhook: {
+        url,
+        secret: runtime.webhookSecret,
+        secretMissing,
+        knownRef: providerSetSecret ? existing?.webhookRef : undefined,
+        isPublicBaseUrl: isPublicBaseUrl(),
+      },
     });
     if (providerSecret) {
       runtime = credentialModule.runtime.parse({ ...runtime, webhookSecret: providerSecret }) as Record<string, string>;
@@ -131,11 +138,18 @@ export class ProjectPaymentConnectionService {
     const url = webhookUrlFor({ kind: 'project', projectId }, row.provider, getAppBaseUrl());
 
     const credentialModule = getCredentials(row.provider);
-    const secretMissing = credentialModule.providerSet.includes('webhookSecret') && !creds.webhookSecret;
+    const providerSetSecret = credentialModule.providerSet.includes('webhookSecret');
+    const secretMissing = providerSetSecret && !creds.webhookSecret;
     const { report, webhook, providerSecret } = await runConnectionChecks(adapter, {
       rules: rule,
       receiverCountry: project?.countryCode,
-      webhook: { url, secret: creds.webhookSecret, secretMissing, isPublicBaseUrl: isPublicBaseUrl() },
+      webhook: {
+        url,
+        secret: creds.webhookSecret,
+        secretMissing,
+        knownRef: providerSetSecret ? row.webhookRef : undefined,
+        isPublicBaseUrl: isPublicBaseUrl(),
+      },
     });
 
     await this.connectionDAO.update(connectionId, {

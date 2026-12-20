@@ -2,6 +2,8 @@
 import { useRouter } from 'next/navigation';
 import { useRevalidateConnection } from '@/hooks/platform/projects/use-revalidate-connection';
 import { useDisconnectPaymentGateway } from '@/hooks/platform/projects/use-disconnect-payment-gateway';
+import { getClientAdapter } from '@/lib/common/payments/core/registry.client';
+import type { ProviderKey } from '@/lib/common/payments/core/contracts/provider';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -19,9 +21,12 @@ export function RevalidateButton({ projectId, connectionId }: { projectId: strin
   );
 }
 
-export function DisconnectDialogButton({ projectId, connectionId }: { projectId: string; connectionId: string }) {
+export function DisconnectDialogButton({ projectId, connectionId, provider }: { projectId: string; connectionId: string; provider: ProviderKey }) {
   const router = useRouter();
   const m = useDisconnectPaymentGateway(projectId);
+  const { manifest } = getClientAdapter(provider);
+  const feature = manifest.features['webhook.delete'];
+  const manual = feature.supported ? undefined : feature.manual;
   return (
     <AlertDialog>
       <AlertDialogTrigger render={<Button variant="outline" size="sm" />}>Disconnect</AlertDialogTrigger>
@@ -29,9 +34,19 @@ export function DisconnectDialogButton({ projectId, connectionId }: { projectId:
         <AlertDialogHeader>
           <AlertDialogTitle>Disconnect this provider?</AlertDialogTitle>
           <AlertDialogDescription>
-            Payments stop and the webhook is disabled. Razorpay doesn&apos;t allow deleting webhooks — delete it in your Razorpay dashboard if you won&apos;t reconnect.
+            {manual
+              ? 'Payments stop and the webhook is disabled.'
+              : `Payments stop and Folio deletes the webhook from ${manifest.brand.name}.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {manual && (
+          <div className="text-sm text-muted-foreground space-y-1">
+            <p className="font-medium text-foreground">{manual.title}</p>
+            <ol className="list-decimal list-inside space-y-1">
+              {manual.steps.map((s) => <li key={s}>{s}</li>)}
+            </ol>
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
