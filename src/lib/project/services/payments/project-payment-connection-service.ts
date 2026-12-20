@@ -129,6 +129,7 @@ export class ProjectPaymentConnectionService {
   async revalidate(projectId: string, connectionId: string) {
     const row = await this.connectionDAO.findWithCredentials(connectionId);
     if (!row || row.projectId !== projectId) throw new PaymentConnectionNotFoundError(connectionId);
+    if (!row.isEnabled) throw new PaymentConnectionDisabledError(connectionId);
 
     const creds = await this.credentialStore.read(row.provider, connectionId);
     const adapter = createProvider(row.provider, creds, row.environment);

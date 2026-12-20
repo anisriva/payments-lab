@@ -59,7 +59,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
               <FormField control={form.control} name="amountMinor" render={({ field }) => (
                 <FormItem>
                   <FormControl>
-                    <Input type="number" step="0.01" min={offering.prices?.[0]?.amount ?? 0 / 100}
+                    <Input type="number" step="0.01" min={(offering.prices?.[0]?.amount ?? 0) / 100}
                       value={Number.isNaN(field.value) ? '' : (field.value ?? 0) / 100}
                       onChange={(e) => field.onChange(Number.isNaN(e.target.valueAsNumber) ? undefined : Math.round(e.target.valueAsNumber * 100))} />
                   </FormControl>

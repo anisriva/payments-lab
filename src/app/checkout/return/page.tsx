@@ -8,13 +8,13 @@ import { usePaymentRecordStatus } from '@/hooks/common/payments/use-payment-reco
 import { StatusBadge } from '@/components/common/payments/status-badge';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 
 function ReturnContent() {
   const searchParams = useSearchParams();
   const url = searchParams.get('url');
   const back = searchParams.get('back') ?? '/platform';
-  const { data } = usePaymentRecordStatus(url);
+  const { data, timedOut, refresh } = usePaymentRecordStatus(url);
   const provider = searchParams.get('provider');
   const brand = provider && isProviderKey(provider) ? getClientAdapter(provider).manifest.brand.name : undefined;
 
@@ -26,11 +26,18 @@ function ReturnContent() {
       </CardHeader>
       <CardContent className="space-y-3">
         {!data || data.status === 'pending' ? (
-          <>
-            <p className="text-sm text-muted-foreground">Confirming payment…</p>
-            <Skeleton className="h-6 w-24" />
-            <p className="text-sm text-muted-foreground">Still pending — the webhook or the ↻ button will update it later</p>
-          </>
+          timedOut ? (
+            <>
+              <p className="text-sm text-muted-foreground">Confirmation is taking longer than usual — the webhook may still update it later.</p>
+              <Button variant="outline" size="sm" onClick={refresh}>Refresh</Button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">Confirming payment…</p>
+              <Skeleton className="h-6 w-24" />
+              <p className="text-sm text-muted-foreground">Still pending — the webhook will update it automatically</p>
+            </>
+          )
         ) : (
           <StatusBadge status={data.status} />
         )}

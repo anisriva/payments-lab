@@ -36,7 +36,17 @@ export function ConnectGatewayForm({
 
   const manual = (Object.entries(adapter.manifest.features) as [string, { supported: boolean; manual?: { title: string; steps: string[]; shows?: string[] } }][])
     .map(([, f]) => f.manual)
-    .filter((m): m is NonNullable<typeof m> => !!m);
+    .filter((m): m is NonNullable<typeof m> => !!m)
+    .reduce<{ title: string; steps: string[]; shows: string[] }[]>((acc, m) => {
+      const existing = acc.find((x) => x.title === m.title);
+      if (existing) {
+        existing.steps = [...new Set([...existing.steps, ...m.steps])];
+        existing.shows = [...new Set([...existing.shows, ...(m.shows ?? [])])];
+      } else {
+        acc.push({ title: m.title, steps: [...m.steps], shows: [...(m.shows ?? [])] });
+      }
+      return acc;
+    }, []);
 
   const submit = form.handleSubmit((values) => {
     connect.mutate(

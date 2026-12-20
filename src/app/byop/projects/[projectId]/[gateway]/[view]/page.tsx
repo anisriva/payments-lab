@@ -151,13 +151,17 @@ export default async function ByopGatewayPage({
               <CardDescription>Creator keys are verified, encrypted, and never returned by any read.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {connection ? (
+              {connection && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3">
                     <StatusBadge status={connection.isEnabled ? 'verified' : 'disabled'} />
                     <span className="font-mono text-xs">{connection.displayHint}</span>
-                    <RevalidateButton projectId={projectId} connectionId={connection.id} />
-                    <DisconnectDialogButton projectId={projectId} connectionId={connection.id} provider={gateway} />
+                    {connection.isEnabled && (
+                      <>
+                        <RevalidateButton projectId={projectId} connectionId={connection.id} />
+                        <DisconnectDialogButton projectId={projectId} connectionId={connection.id} provider={gateway} />
+                      </>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium">Webhook</p>
@@ -179,10 +183,13 @@ export default async function ByopGatewayPage({
                     </div>
                   )}
                 </div>
-              ) : isProviderKey(gateway) ? (
-                <ConnectGatewayForm projectId={projectId} provider={gateway} webhookUrl={webhookUrl} />
-              ) : (
-                <Alert><AlertTitle>Not implemented yet</AlertTitle></Alert>
+              )}
+              {!connection?.isEnabled && (
+                isProviderKey(gateway) ? (
+                  <ConnectGatewayForm projectId={projectId} provider={gateway} webhookUrl={webhookUrl} />
+                ) : (
+                  <Alert><AlertTitle>Not implemented yet</AlertTitle></Alert>
+                )
               )}
             </CardContent>
           </Card>
@@ -249,7 +256,7 @@ export default async function ByopGatewayPage({
                       <TableCell>{s.projectOfferingPrice.offering.name}</TableCell>
                       <TableCell><StatusBadge status={s.status} /></TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
-                      <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -296,7 +303,7 @@ export default async function ByopGatewayPage({
                       <TableCell><StatusBadge status={s.status} /></TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                       <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                      <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

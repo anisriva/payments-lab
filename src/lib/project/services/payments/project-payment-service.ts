@@ -41,6 +41,7 @@ import {
   ProjectSubscriptionNotFoundError,
 } from './errors';
 import { PaymentNotStartedError } from '@/lib/platform/services/payments/errors';
+import { log } from '@/lib/common/utils';
 
 export class ProjectPaymentService {
   private projectDAO: ProjectDAO;
@@ -299,6 +300,28 @@ export class ProjectPaymentService {
       create: { projectId, email: input.buyerEmail },
       update: {},
     });
+
+    // One open checkout per buyer + offering price: earlier incomplete rows are superseded
+    for (const stale of await this.subscriptionDAO.listIncompleteForOfferingPrice(projectId, input.buyerEmail, price.id)) {
+      if (stale.providerSubscriptionId) {
+        const { adapter: staleAdapter } = await this.connectionService.getAdapter(stale.connectionId, { requireEnabled: false });
+        if (supports(staleAdapter.manifest, 'subscription.cancel')) {
+          try {
+            await staleAdapter.cancelSubscription!(stale.providerSubscriptionId, { atPeriodEnd: false });
+          } catch (e) {
+            log(`startSubscription: could not cancel superseded subscription ${stale.id}`, e, 'warn');
+          }
+        }
+      }
+      // Known edge: if the superseded checkout is paid later (e.g. left open in another
+      // tab), its activation/charge events re-activate the row — see applyEvent.
+      await this.subscriptionDAO.updateIfStatus(stale.id, ['incomplete'], {
+        status: 'canceled',
+        canceledAt: new Date(),
+        failureReason: 'Superseded by a new checkout',
+      });
+    }
+
     const subscription = await this.subscriptionDAO.create({
       projectId, projectUserId: projectUser.id, connectionId: connection.id,
       projectOfferingPriceId: price.id, provider: connection.provider, quantity: 1,
@@ -482,8 +505,21 @@ export class ProjectPaymentService {
               note += ' (payment already recorded)';
             }
             if (!moved) {
-              const current = await txSubscriptionDAO.findById(sub.id);
-              note += `; status unchanged (${current?.status})`;
+              if (sub.status === 'canceled' && sub.failureReason === 'Superseded by a new checkout') {
+                await txSubscriptionDAO.updateIfStatus(sub.id, ['canceled'], {
+                  status: 'active',
+                  currentPeriodStart: event.subscriptionPeriod?.start,
+                  currentPeriodEnd: event.subscriptionPeriod?.end,
+                  canceledAt: null,
+                  cancelAtPeriodEnd: false,
+                  failureReason: `${sub.failureReason}; activated after supersede`,
+                  ...adoptedRef,
+                });
+                note += '; activated after supersede';
+              } else {
+                const current = await txSubscriptionDAO.findById(sub.id);
+                note += `; status unchanged (${current?.status})`;
+              }
             }
             return note;
           });
@@ -504,6 +540,18 @@ export class ProjectPaymentService {
           ...adoptedRef,
         });
         if (!moved) {
+          if (to === 'active' && sub.status === 'canceled' && sub.failureReason === 'Superseded by a new checkout') {
+            await this.subscriptionDAO.updateIfStatus(sub.id, ['canceled'], {
+              status: 'active',
+              currentPeriodStart: event.subscriptionPeriod?.start,
+              currentPeriodEnd: event.subscriptionPeriod?.end,
+              canceledAt: null,
+              cancelAtPeriodEnd: false,
+              failureReason: `${sub.failureReason}; activated after supersede`,
+              ...adoptedRef,
+            });
+            return `subscription ${sub.id} → active (activated after supersede)`;
+          }
           const current = await this.subscriptionDAO.findById(sub.id);
           return `subscription ${sub.id} already ${current?.status}`;
         }

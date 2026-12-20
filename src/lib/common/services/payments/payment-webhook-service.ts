@@ -65,6 +65,7 @@ export class PaymentWebhookService {
     // 2. Resolve adapter + event scope (documented exception: DB reads before signature check)
     let adapter: PaymentProvider;
     let connectionId: string | null = null;
+    let connectionEnabled = true;
     if (target.kind === 'platform') {
       adapter = getPlatformProvider(provider);
     } else {
@@ -76,6 +77,7 @@ export class PaymentWebhookService {
       if (!connection) throw new PaymentConnectionNotFoundError(`${target.projectId}/${provider}`);
       adapter = (await this.connectionService.getAdapter(connection.id, { requireEnabled: false })).adapter;
       connectionId = connection.id;
+      connectionEnabled = connection.isEnabled;
     }
 
     // 3. Verify + normalise (bad signature → throws, nothing stored)
@@ -84,7 +86,7 @@ export class PaymentWebhookService {
     // 4–6. Dedupe, store, apply
     return target.kind === 'platform'
       ? this.ingestPlatformEvent(provider as DbProvider, event, { headers, rawBody })
-      : this.ingestProjectEvent(provider as DbProvider, connectionId!, event, { headers, rawBody });
+      : this.ingestProjectEvent(provider as DbProvider, connectionId!, event, { headers, rawBody }, connectionEnabled);
   }
 
   private async ingestPlatformEvent(
@@ -131,6 +133,7 @@ export class PaymentWebhookService {
     connectionId: string,
     event: ReturnType<PaymentProvider['parseWebhook']>,
     raw: { headers: Record<string, string>; rawBody: string },
+    connectionEnabled: boolean,
   ): Promise<'processed' | 'duplicate'> {
     const existing = await this.projectEventDAO.findByProviderEventId(provider, connectionId, event.providerEventId);
     if (existing?.processedAt) return 'duplicate';
@@ -157,6 +160,11 @@ export class PaymentWebhookService {
       }
     }
 
+    if (!connectionEnabled) {
+      await this.projectEventDAO.markProcessed(row.id, 'connection disconnected');
+      return 'processed';
+    }
+
     try {
       const note = await this.projectPaymentService.applyEvent(event, connectionId);
       await this.projectEventDAO.markProcessed(row.id, note);
@@ -181,9 +189,13 @@ export class PaymentWebhookService {
     }
   }
 
-  async reprocessProjectEvent(eventId: string): Promise<void> {
+  async reprocessProjectEvent(eventId: string, projectId?: string): Promise<void> {
     const row = await this.projectEventDAO.findById(eventId);
     if (!row) throw new ProviderEventNotFoundError(eventId);
+    if (projectId) {
+      const connection = await this.connectionDAO.findById(row.connectionId);
+      if (connection?.projectId !== projectId) throw new ProviderEventNotFoundError(eventId);
+    }
     const { adapter } = await this.connectionService.getAdapter(row.connectionId, { requireEnabled: false });
     const event = adapter.normalizeWebhook(row.rawBody, row.headers as Record<string, string>);
     try {
