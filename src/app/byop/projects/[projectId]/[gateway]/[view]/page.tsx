@@ -33,6 +33,7 @@ import { ValidationChecklist } from '@/components/common/payments/validation-che
 import { CopyButton } from '@/components/project/payments/copy-button';
 import { BuyerEmailInput } from '@/components/project/payments/buyer-email-input';
 import { OfferingCard } from '@/components/project/payments/offering-card';
+import { DiscountsCard } from '@/components/project/payments/discounts-card';
 import { RefreshProjectOrderButton, RefreshProjectSubscriptionButton, CancelProjectSubscriptionButton } from '@/components/project/payments/row-buttons';
 import { getAppBaseUrl } from '@/lib/common/services/payments/payment-config';
 import { cn } from '@/lib/utils';
@@ -96,6 +97,7 @@ export default async function ByopGatewayPage({
         paymentService.listSubscriptions({ projectId, provider: gateway, buyerEmail: view === 'storefront' ? buyer : undefined, pagination: { page: spage, limit: 10 } }),
       ])
     : (() => { const meta = { page: 1, limit: 10, total: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false }; return [{ data: [], meta }, { data: [], meta }, { data: [], meta }]; })();
+  const discounts = supported && caps.implemented && view === 'setup' ? await paymentService.listDiscounts(projectId) : [];
 
   return (
     <div className="space-y-6">
@@ -231,6 +233,11 @@ export default async function ByopGatewayPage({
               </Table>
             </CardContent>
           </Card>
+          <DiscountsCard
+            projectId={projectId}
+            discounts={discounts}
+            priceOptions={offerings.data.flatMap((o) => (o.prices ?? []).map((p) => ({ id: p.id, label: `${o.name} — ${formatMoney(p.amount, p.currencyCode)}` })))}
+          />
         </div>
       ) : view === 'storefront' ? (
         <div className="space-y-6">

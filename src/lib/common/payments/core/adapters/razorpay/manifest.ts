@@ -47,7 +47,13 @@ export const RAZORPAY_MANIFEST = defineManifest({
       },
     },
     'refund.read': OFF,
-    'discount.create': OFF,
+    'discount.create': {
+      supported: false,
+      manual: {
+        title: 'Discounts are applied by Folio',
+        steps: ["Razorpay offers are dashboard-only and can't be applied via API. Folio applies one-time discounts itself — it charges the discounted amount; subscriptions can't be discounted."],
+      },
+    },
     'discount.apply': OFF,
     'webhook.read': { supported: true },
     'webhook.write': { supported: true },

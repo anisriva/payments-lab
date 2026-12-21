@@ -6,6 +6,8 @@ import { PlatformOrderDAO } from '@/lib/platform/dao/payments/platform-order-dao
 import { PlatformOfferingDAO, PlatformOfferingPriceDAO } from '@/lib/platform/dao/payments/platform-offering-dao';
 import { PlatformPaymentDAO } from '@/lib/platform/dao/payments/platform-payment-dao';
 import { PlatformProviderEventDAO } from '@/lib/platform/dao/payments/platform-provider-event-dao';
+import { PlatformDiscountDAO, type PlatformDiscountCreateInput } from '@/lib/platform/dao/payments/platform-discount-dao';
+import { assertDiscountUsable, normalizeDiscountCode } from '@/lib/common/services/payments/discount-rules';
 import { ensurePlanRef } from '@/lib/common/services/payments/provider-plan-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
 import { CountryService } from '@/lib/common/services/catalog/country-service';
@@ -40,6 +42,7 @@ import {
 } from '@/lib/common/payments/core/errors';
 import type { CheckoutInstruction } from '@/lib/common/payments/core/contracts/checkout';
 import type { CheckoutMode, PaymentProvider, ProviderKey } from '@/lib/common/payments/core/contracts/provider';
+import type { ProviderManifest } from '@/lib/common/payments/core/contracts/manifest';
 import type { NormalizedEvent } from '@/lib/common/payments/core/contracts/events';
 import type { PaginationInput } from '@/types/common/pagination';
 import {
@@ -76,6 +79,7 @@ export class PlatformPaymentService {
   private offeringPriceDAO: PlatformOfferingPriceDAO;
   private paymentDAO: PlatformPaymentDAO;
   private eventDAO: PlatformProviderEventDAO;
+  private discountDAO: PlatformDiscountDAO;
   private providerRulesService: ProviderRulesService;
   private countryService: CountryService;
 
@@ -87,6 +91,7 @@ export class PlatformPaymentService {
     this.offeringPriceDAO = new PlatformOfferingPriceDAO(prisma);
     this.paymentDAO = new PlatformPaymentDAO(prisma);
     this.eventDAO = new PlatformProviderEventDAO(prisma);
+    this.discountDAO = new PlatformDiscountDAO(prisma);
     this.providerRulesService = new ProviderRulesService(prisma);
     this.countryService = new CountryService(prisma);
   }
@@ -287,12 +292,99 @@ export class PlatformPaymentService {
     return user.id;
   }
 
+  // ── Discounts ────────────────────────────────────────────────────────────
+
+  async listDiscounts() {
+    return this.discountDAO.list();
+  }
+
+  async createDiscount(input: Omit<PlatformDiscountCreateInput, 'code'> & { code: string }) {
+    const normalized = normalizeDiscountCode(input.code);
+    const existing = await this.discountDAO.findByCode(normalized);
+    if (existing) throw new PaymentValidationError(`Discount code ${normalized} already exists`);
+    return this.discountDAO.create({ ...input, code: normalized });
+  }
+
+  async setDiscountActive(discountId: string, isActive: boolean) {
+    const discount = await this.discountDAO.findById(discountId);
+    if (!discount) throw new PaymentValidationError('Discount not found');
+    return this.discountDAO.setActive(discountId, isActive);
+  }
+
+  /**
+   * Validate a discount code against a resolved price + buyer. Throws
+   * PaymentValidationError on any rule violation; returns the discounted amounts.
+   */
+  async validateDiscount(input: {
+    code: string;
+    manifest: ProviderManifest;
+    priceId: string;
+    kind: 'one_time' | 'recurring';
+    currency: string;
+    amountMinor: number;
+    platformUserId?: string;
+  }) {
+    const discount = await this.discountDAO.findByCode(normalizeDiscountCode(input.code));
+    if (!discount) throw new PaymentValidationError(`Discount code ${input.code} is not valid`);
+    const restrictedPriceIds = discount.prices.flatMap((p) =>
+      [p.platformPlanPriceId, p.platformOfferingPriceId].filter((v): v is string => v != null),
+    );
+    const [redemptions, buyerRedemptions] = await Promise.all([
+      this.discountDAO.countRedemptions(discount.id),
+      input.platformUserId ? this.discountDAO.countRedemptionsForUser(discount.id, input.platformUserId) : 0,
+    ]);
+    return assertDiscountUsable(discount, {
+      priceId: input.priceId,
+      restrictedPriceIds,
+      kind: input.kind,
+      currency: input.currency,
+      amountMinor: input.amountMinor,
+      manifest: input.manifest,
+      redemptions,
+      buyerRedemptions,
+    });
+  }
+
+  /** "Apply" preview — resolves price + provider the same way the start methods do. */
+  async previewDiscount(input: {
+    code: string;
+    gateway: string;
+    payerCountry: string;
+    kind: 'credits' | 'plan';
+    credits?: number;
+    planPriceId?: string;
+  }) {
+    const platformUserId = await this.labPlatformUserId();
+    if (input.kind === 'plan') {
+      const planPrice = await this.planPriceDAO.findById(input.planPriceId ?? '');
+      if (!planPrice || !planPrice.isActive) throw new PlanPriceNotFoundError(input.planPriceId ?? '');
+      const { adapter } = await this.resolveProvider(input.gateway as ProviderKey | 'auto', input.payerCountry, 'subscription', planPrice.currencyCode);
+      const v = await this.validateDiscount({
+        code: input.code, manifest: adapter.manifest, priceId: planPrice.id,
+        kind: 'recurring', currency: planPrice.currencyCode, amountMinor: planPrice.unitAmount, platformUserId,
+      });
+      return { code: v.discount.code, discountAmountMinor: v.discountAmountMinor, finalAmountMinor: v.finalAmountMinor, currency: planPrice.currencyCode };
+    }
+    const credits = input.credits ?? MIN_CREDITS;
+    if (!Number.isInteger(credits) || credits < MIN_CREDITS || credits > MAX_CREDITS) throw new InvalidCreditAmountError(credits);
+    const market = await this.countryService.getMarket(input.payerCountry);
+    const price = await this.offeringPriceDAO.findActive('ai_credits', market.id, 'one_time');
+    if (!price) throw new NoCreditRateForCurrencyError(market.defaultCurrencyCode);
+    const { adapter } = await this.resolveProvider(input.gateway as ProviderKey | 'auto', input.payerCountry, 'one_time', price.currencyCode);
+    const v = await this.validateDiscount({
+      code: input.code, manifest: adapter.manifest, priceId: price.id,
+      kind: 'one_time', currency: price.currencyCode, amountMinor: credits * price.unitAmount, platformUserId,
+    });
+    return { code: v.discount.code, discountAmountMinor: v.discountAmountMinor, finalAmountMinor: v.finalAmountMinor, currency: price.currencyCode };
+  }
+
   async startCreditPurchase(input: {
     gateway: string;
     projectId: string;
     payerCountry: string;
     credits: number;
     kind: 'fixed' | 'custom';
+    discountCode?: string;
   }): Promise<{ recordId: string; provider: ProviderKey; selectionReason?: string; instruction: CheckoutInstruction }> {
     // 1. Validate credits
     const { credits, kind } = input;
@@ -318,17 +410,26 @@ export class PlatformPaymentService {
       throw new PaymentCapabilityNotSupportedError(adapter.manifest.brand.name, 'one-time checkout');
     }
 
-    // 4. Compute amount
+    // 4. Compute amount (discount self-applied when the provider can't apply it)
     const amount = credits * price.unitAmount;
+    const platformUserId = await this.labPlatformUserId();
+    const applied = input.discountCode
+      ? await this.validateDiscount({
+          code: input.discountCode, manifest: adapter.manifest, priceId: price.id,
+          kind: 'one_time', currency: price.currencyCode, amountMinor: amount,
+          platformUserId,
+        })
+      : null;
 
     // 5. Create pending record
     const order = await this.orderDAO.create({
       projectId: input.projectId,
-      platformUserId: await this.labPlatformUserId(),
+      platformUserId,
       platformOfferingPriceId: price.id,
       quantity: credits,
+      discountId: applied?.discount.id, discountAmount: applied?.discountAmountMinor ?? 0,
       unitAmount: price.unitAmount,
-      amount,
+      amount: applied?.finalAmountMinor ?? amount,
       currencyCode: price.currencyCode,
       provider,
       environment: getPaymentEnvironment(),
@@ -341,7 +442,8 @@ export class PlatformPaymentService {
     try {
       checkout = await adapter.createOneTimeCheckout!({
         reference: { kind: 'platform_order', id: order.id },
-        amount: { amountMinor: amount, currency: price.currencyCode },
+        amount: { amountMinor: applied?.finalAmountMinor ?? amount, currency: price.currencyCode },
+        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
         description: `${credits} AI credits`,
         returnUrl: checkoutReturnUrl({
           recordUrl: `/api/platform/payments/credit-purchases/${order.id}`,
@@ -370,6 +472,7 @@ export class PlatformPaymentService {
     projectId: string;
     payerCountry: string;
     planPriceId: string;
+    discountCode?: string;
   }): Promise<{ recordId: string; provider: ProviderKey; selectionReason?: string; instruction: CheckoutInstruction }> {
     // 1. Plan price exists and active
     const planPrice = await this.planPriceDAO.findById(input.planPriceId);
@@ -423,13 +526,22 @@ export class PlatformPaymentService {
       where: { projectId: input.projectId, platformPlanPriceId: { not: null }, status: { notIn: ['canceled', 'completed'] } },
     });
     if (existing) throw new ActiveSubscriptionExistsError(input.projectId);
+    const platformUserId = await this.labPlatformUserId();
+    const applied = input.discountCode
+      ? await this.validateDiscount({
+          code: input.discountCode, manifest: adapter.manifest, priceId: planPrice.id,
+          kind: 'recurring', currency: planPrice.currencyCode, amountMinor: planPrice.unitAmount,
+          platformUserId,
+        })
+      : null;
     let subscription: PlatformSubscription;
     try {
       subscription = await this.subscriptionDAO.create({
         projectId: input.projectId,
-        platformUserId: await this.labPlatformUserId(),
+        platformUserId,
         platformPlanPriceId: planPrice.id,
         quantity: 1,
+        discountId: applied?.discount.id, discountAmount: applied?.discountAmountMinor ?? 0,
         provider,
         environment: getPaymentEnvironment(),
         status: 'incomplete',
@@ -454,6 +566,7 @@ export class PlatformPaymentService {
           back: `/platform/checkout/${provider}`,
           provider,
         }),
+        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
       });
     } catch (e) {
       await this.subscriptionDAO.update(subscription.id, {

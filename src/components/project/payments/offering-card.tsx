@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { projectOrderCreateSchema, type ProjectOrderCreate } from '@/schemas/project/payments/project-order.schema';
@@ -7,6 +8,9 @@ import { useStartProjectOrder } from '@/hooks/project/payments/use-start-project
 import { useConfirmProjectOrder } from '@/hooks/project/payments/use-confirm-project-order';
 import { useStartProjectSubscription } from '@/hooks/project/payments/use-start-project-subscription';
 import { useConfirmProjectSubscription } from '@/hooks/project/payments/use-confirm-project-subscription';
+import { useValidateProjectDiscount } from '@/hooks/project/payments/use-project-discounts';
+import type { DiscountPreview } from '@/hooks/platform/payments/use-platform-discounts';
+import { DiscountCodeField } from '@/components/common/payments/discount-code-field';
 import { formatMoney } from '@/lib/common/helpers/money';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,21 +23,29 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
   const confirmOrder = useConfirmProjectOrder(projectId);
   const startSub = useStartProjectSubscription(projectId);
   const confirmSub = useConfirmProjectSubscription(projectId);
+  const validateDiscount = useValidateProjectDiscount(projectId);
+  const [applied, setApplied] = useState<DiscountPreview | null>(null);
   const flow = useCheckoutFlow();
   const form = useForm<ProjectOrderCreate>({
     resolver: zodResolver(projectOrderCreateSchema),
     defaultValues: { provider, offeringId: offering.id, buyerEmail: buyer, amountMinor: offering.prices?.[0]?.amount ?? 0 },
   });
+  const priceType = offering.prices?.[0]?.priceType ?? 'fixed';
+  const validate = (amountMinor?: number) => (code: string) =>
+    validateDiscount.mutateAsync({ code, provider, offeringId: offering.id, buyerEmail: buyer, amountMinor });
 
-  if ((offering.prices?.[0]?.priceType ?? 'fixed') === 'recurring') {
+  if (priceType === 'recurring') {
     return (
       <Card>
         <CardHeader><CardTitle>{offering.name}</CardTitle><CardDescription>Subscription</CardDescription></CardHeader>
-        <CardContent><p className="text-2xl font-semibold">{formatMoney(offering.prices?.[0]?.amount ?? 0, offering.prices?.[0]?.currencyCode ?? '')}<span className="text-sm font-normal text-muted-foreground"> / {offering.prices?.[0]?.billingMode}</span></p></CardContent>
+        <CardContent className="space-y-3">
+          <p className="text-2xl font-semibold">{formatMoney(applied?.finalAmountMinor ?? offering.prices?.[0]?.amount ?? 0, offering.prices?.[0]?.currencyCode ?? '')}<span className="text-sm font-normal text-muted-foreground"> / {offering.prices?.[0]?.billingMode}</span></p>
+          <DiscountCodeField onValidate={validate()} onApplied={setApplied} />
+        </CardContent>
         <CardFooter>
           <Button disabled={startSub.isPending} onClick={() =>
             flow.run({
-              start: () => startSub.mutateAsync({ provider, offeringId: offering.id, buyerEmail: buyer }),
+              start: () => startSub.mutateAsync({ provider, offeringId: offering.id, buyerEmail: buyer, discountCode: applied?.code }),
               confirm: confirmSub.mutateAsync,
               recordUrl: (id) => `/api/project/${projectId}/payments/subscriptions/${id}`,
             })
@@ -43,14 +55,14 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
     );
   }
 
-  if ((offering.prices?.[0]?.priceType ?? 'fixed') === 'custom') {
+  if (priceType === 'custom') {
     return (
       <Card>
         <CardHeader><CardTitle>{offering.name}</CardTitle><CardDescription>Pay what you want</CardDescription></CardHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit((data) =>
             flow.run({
-              start: () => startOrder.mutateAsync(data),
+              start: () => startOrder.mutateAsync({ ...data, discountCode: applied?.code }),
               confirm: confirmOrder.mutateAsync,
               recordUrl: (id) => `/api/project/${projectId}/payments/orders/${id}`,
             })
@@ -67,6 +79,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
                   <FormMessage />
                 </FormItem>
               )} />
+              <DiscountCodeField onValidate={validate(form.getValues('amountMinor'))} onApplied={setApplied} />
             </CardContent>
             <CardFooter><Button type="submit" disabled={startOrder.isPending}>Pay</Button></CardFooter>
           </form>
@@ -78,11 +91,14 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
   return (
     <Card>
       <CardHeader><CardTitle>{offering.name}</CardTitle><CardDescription>One-time</CardDescription></CardHeader>
-      <CardContent><p className="text-2xl font-semibold">{formatMoney(offering.prices?.[0]?.amount ?? 0, offering.prices?.[0]?.currencyCode ?? '')}</p></CardContent>
+      <CardContent className="space-y-3">
+        <p className="text-2xl font-semibold">{formatMoney(applied?.finalAmountMinor ?? offering.prices?.[0]?.amount ?? 0, offering.prices?.[0]?.currencyCode ?? '')}</p>
+        <DiscountCodeField onValidate={validate()} onApplied={setApplied} />
+      </CardContent>
       <CardFooter>
         <Button disabled={startOrder.isPending} onClick={() =>
           flow.run({
-            start: () => startOrder.mutateAsync({ provider, offeringId: offering.id, buyerEmail: buyer }),
+            start: () => startOrder.mutateAsync({ provider, offeringId: offering.id, buyerEmail: buyer, discountCode: applied?.code }),
             confirm: confirmOrder.mutateAsync,
             recordUrl: (id) => `/api/project/${projectId}/payments/orders/${id}`,
           })

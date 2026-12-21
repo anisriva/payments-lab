@@ -36,6 +36,8 @@ export interface PlatformSubscriptionCreateInput {
   platformPlanPriceId?: string;
   platformOfferingPriceId?: string;
   quantity?: number;
+  discountId?: string | null;
+  discountAmount?: number;
   provider: PaymentProvider;
   environment: PaymentEnvironment;
   providerSubscriptionId?: string | null;
@@ -64,6 +66,8 @@ export interface PlatformOrderCreateInput {
   platformUserId: string;
   platformOfferingPriceId: string;
   quantity?: number;
+  discountId?: string | null;
+  discountAmount?: number;
   unitAmount: number;
   amount: number;
   currencyCode: string;
