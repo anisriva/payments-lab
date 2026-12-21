@@ -204,24 +204,32 @@ export class PlatformPaymentService {
     }
     const updated = data.isActive !== undefined ? await this.planPriceDAO.update(id, { isActive: data.isActive }) : planPrice;
 
-    // Propagate to provider plan objects, like the BYOP offering rename — providers
-    // without subscription_plan.update are skipped (their manifest has the manual step).
-    const planUpdate = {
-      ...(data.displayName !== undefined && { name: data.displayName }),
-      ...(data.isActive !== undefined && { active: data.isActive }),
-    };
-    if (Object.keys(planUpdate).length > 0 && planPrice.providerPlanRefs && typeof planPrice.providerPlanRefs === 'object') {
-      for (const [provider, ref] of Object.entries(planPrice.providerPlanRefs as Record<string, unknown>)) {
-        if (typeof ref !== 'string' || ref.length === 0 || !isProviderKey(provider)) continue;
-        const adapter = getPlatformProvider(provider);
-        if (!supports(adapter.manifest, 'subscription_plan.update')) continue;
-        try {
-          await adapter.updateSubscriptionPlan!(ref, planUpdate);
-        } catch (e) {
-          const detail = (e as { error?: { description?: string } } | null)?.error?.description ?? (e instanceof Error ? e.message : String(e));
-          throw new PaymentValidationError(`Saved, but ${adapter.manifest.brand.name} rejected the update: ${detail}`);
+    // Propagate to the provider plan objects of EVERY price of this plan (the name is
+    // shared). isActive propagates only through the edited price. Providers without
+    // subscription_plan.update are skipped (their manifest has the manual step).
+    const nameUpdate = data.displayName !== undefined ? { name: data.displayName } : null;
+    const editedOnly = data.isActive !== undefined ? { active: data.isActive } : null;
+    if (nameUpdate || editedOnly) {
+      const prices = nameUpdate
+        ? await this.prisma.platformPlanPrice.findMany({ where: { planId: planPrice.planId } })
+        : [planPrice];
+      const failures: string[] = [];
+      for (const price of prices) {
+        const update = { ...(nameUpdate ?? {}), ...(price.id === id ? (editedOnly ?? {}) : {}) };
+        if (Object.keys(update).length === 0 || !price.providerPlanRefs || typeof price.providerPlanRefs !== 'object') continue;
+        for (const [provider, ref] of Object.entries(price.providerPlanRefs as Record<string, unknown>)) {
+          if (typeof ref !== 'string' || ref.length === 0 || !isProviderKey(provider)) continue;
+          const adapter = getPlatformProvider(provider);
+          if (!supports(adapter.manifest, 'subscription_plan.update')) continue;
+          try {
+            await adapter.updateSubscriptionPlan!(ref, update);
+          } catch (e) {
+            const detail = (e as { error?: { description?: string } } | null)?.error?.description ?? (e instanceof Error ? e.message : String(e));
+            failures.push(`${adapter.manifest.brand.name} rejected the update: ${detail}`);
+          }
         }
       }
+      if (failures.length > 0) throw new PaymentValidationError(`Saved, but ${failures.join('; ')}`);
     }
     return updated;
   }
