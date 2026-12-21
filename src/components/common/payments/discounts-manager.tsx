@@ -38,6 +38,7 @@ export type DiscountFormValues = {
   durationCycles?: number;
   maxRedemptions?: number;
   maxRedemptionsPerCustomer?: number;
+  startsAt?: string;
   endsAt?: string;
 };
 
@@ -51,6 +52,7 @@ const formSchema = z.object({
   durationCycles: z.number().int().min(1).optional(),
   maxRedemptions: z.number().int().min(1).optional(),
   maxRedemptionsPerCustomer: z.number().int().min(1).optional(),
+  startsAt: z.string().optional(),
   endsAt: z.string().optional(),
 });
 
@@ -90,6 +92,7 @@ export function DiscountsManager({
     await onCreate({
       ...values,
       currencyCode: values.currencyCode?.trim().toUpperCase() || undefined,
+      startsAt: values.startsAt || undefined,
       endsAt: values.endsAt || undefined,
       priceIds: selectedPrices,
     });
@@ -166,6 +169,16 @@ export function DiscountsManager({
                     <FormItem><FormLabel>Max redemptions</FormLabel>
                       <FormControl><Input type="number" placeholder="unlimited" value={Number.isNaN(field.value) ? '' : (field.value ?? '')}
                         onChange={(e) => field.onChange(Number.isNaN(e.target.valueAsNumber) ? undefined : e.target.valueAsNumber)} /></FormControl><FormMessage /></FormItem>
+                  )} />
+                  <FormField control={form.control} name="maxRedemptionsPerCustomer" render={({ field }) => (
+                    <FormItem><FormLabel>Max per customer</FormLabel>
+                      <FormControl><Input type="number" placeholder="unlimited" value={Number.isNaN(field.value) ? '' : (field.value ?? '')}
+                        onChange={(e) => field.onChange(Number.isNaN(e.target.valueAsNumber) ? undefined : e.target.valueAsNumber)} /></FormControl><FormMessage /></FormItem>
+                  )} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField control={form.control} name="startsAt" render={({ field }) => (
+                    <FormItem><FormLabel>Starts</FormLabel><FormControl><Input type="date" {...field} /></FormControl><FormMessage /></FormItem>
                   )} />
                   <FormField control={form.control} name="endsAt" render={({ field }) => (
                     <FormItem><FormLabel>Expires</FormLabel><FormControl><Input type="date" {...field} /></FormControl><FormMessage /></FormItem>

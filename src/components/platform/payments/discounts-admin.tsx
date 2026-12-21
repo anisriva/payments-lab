@@ -14,6 +14,7 @@ export function DiscountsAdmin({ discounts, priceOptions }: { discounts: Discoun
       onCreate={async (values: DiscountFormValues & { priceIds: string[] }) => {
         await create.mutateAsync({
           ...values,
+          startsAt: values.startsAt ? new Date(values.startsAt) : undefined,
           endsAt: values.endsAt ? new Date(values.endsAt) : undefined,
           platformPlanPriceIds: values.priceIds.filter((id) => priceOptions.find((p) => p.id === id)?.kind === 'plan'),
           platformOfferingPriceIds: values.priceIds.filter((id) => priceOptions.find((p) => p.id === id)?.kind === 'offering'),

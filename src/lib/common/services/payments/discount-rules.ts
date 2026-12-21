@@ -26,6 +26,13 @@ export type ValidatedDiscount<T extends DiscountRow> = {
   finalAmountMinor: number;
 };
 
+/** True when a provider call failed because the lazily-created discount object is gone (recreate once). */
+export function providerDiscountMissing(e: unknown): boolean {
+  const code = (e as { code?: string } | null)?.code;
+  const msg = (e as { error?: { description?: string } } | null)?.error?.description ?? (e instanceof Error ? e.message : '');
+  return code === 'resource_missing' || /no such coupon|resource_missing|not_found/i.test(msg ?? '');
+}
+
 /** Codes are case-insensitive; stored upper-cased. */
 export function normalizeDiscountCode(code: string): string {
   return code.trim().toUpperCase();
@@ -49,10 +56,13 @@ export function assertDiscountUsable<T extends DiscountRow>(
     buyerRedemptions: number;
   },
 ): ValidatedDiscount<T> {
-  if (!discount.isActive) throw new PaymentValidationError(`Discount code ${discount.code} is not valid`);
+  if (!discount.isActive) throw new PaymentValidationError(`Discount code ${discount.code} is no longer active`);
   const now = Date.now();
-  if (discount.startsAt.getTime() > now || (discount.endsAt && discount.endsAt.getTime() <= now)) {
-    throw new PaymentValidationError(`Discount code ${discount.code} is not valid`);
+  if (discount.startsAt.getTime() > now) {
+    throw new PaymentValidationError(`Discount code ${discount.code} isn't active yet`);
+  }
+  if (discount.endsAt && discount.endsAt.getTime() <= now) {
+    throw new PaymentValidationError(`Discount code ${discount.code} has expired`);
   }
   if (ctx.restrictedPriceIds.length > 0 && !ctx.restrictedPriceIds.includes(ctx.priceId)) {
     throw new PaymentValidationError(`Discount code ${discount.code} is not valid for this item`);

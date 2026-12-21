@@ -10,6 +10,7 @@ const discountBase = {
   durationCycles: z.number().int().min(1).optional(),
   maxRedemptions: z.number().int().min(1).optional(),
   maxRedemptionsPerCustomer: z.number().int().min(1).optional(),
+  startsAt: z.coerce.date().optional(),
   endsAt: z.coerce.date().optional(),
 };
 
@@ -29,13 +30,13 @@ export const platformDiscountCreateSchema = z.object({
   ...discountBase,
   platformPlanPriceIds: z.array(z.string().uuid()).optional(),
   platformOfferingPriceIds: z.array(z.string().uuid()).optional(),
-}).superRefine(discountRefine);
+}).strict().superRefine(discountRefine);
 export type PlatformDiscountCreate = z.infer<typeof platformDiscountCreateSchema>;
 
 export const projectDiscountCreateSchema = z.object({
   ...discountBase,
   projectOfferingPriceIds: z.array(z.string().uuid()).optional(),
-}).superRefine(discountRefine);
+}).strict().superRefine(discountRefine);
 export type ProjectDiscountCreate = z.infer<typeof projectDiscountCreateSchema>;
 
 export const discountUpdateSchema = z.object({ isActive: z.boolean() });
