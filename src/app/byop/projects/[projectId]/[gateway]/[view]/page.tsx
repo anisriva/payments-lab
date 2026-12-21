@@ -261,7 +261,11 @@ export default async function ByopGatewayPage({
                   {subscriptions.data.map((s) => (
                     <TableRow key={s.id}>
                       <TableCell>{s.projectOfferingPrice.offering.name}</TableCell>
-                      <TableCell><StatusBadge status={s.status} /></TableCell>
+                      <TableCell><StatusBadge status={s.status} />
+                        {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                          <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                        )}
+                      </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                       <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
@@ -307,7 +311,11 @@ export default async function ByopGatewayPage({
                     <TableRow key={s.id}>
                       <TableCell>{s.projectOfferingPrice.offering.name}</TableCell>
                       <TableCell>{s.buyerEmail}</TableCell>
-                      <TableCell><StatusBadge status={s.status} /></TableCell>
+                      <TableCell><StatusBadge status={s.status} />
+                        {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                          <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                        )}
+                      </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                       <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
                       <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>

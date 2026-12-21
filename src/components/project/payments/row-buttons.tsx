@@ -47,7 +47,8 @@ export function CancelProjectSubscriptionButton({
   const run = (atCycleEnd: boolean) => m.mutate({ id, atCycleEnd }, { onSuccess: () => router.refresh() });
   const end = periodEnd ? new Date(periodEnd).toLocaleDateString() : null;
   return (
-    <span className="flex gap-1">
+    <span className="flex flex-col gap-1">
+      <span className="flex gap-1">
       <AlertDialog>
         <Tooltip>
           <AlertDialogTrigger render={<TooltipTrigger render={<Button variant="ghost" size="icon" disabled={m.isPending}><X /></Button>} />} />
@@ -82,6 +83,8 @@ export function CancelProjectSubscriptionButton({
           </AlertDialogContent>
         </AlertDialog>
       )}
+      </span>
+      {m.error && <p className="text-xs text-destructive">{m.error.message}</p>}
     </span>
   );
 }

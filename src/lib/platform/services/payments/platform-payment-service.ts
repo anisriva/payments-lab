@@ -198,7 +198,32 @@ export class PlatformPaymentService {
   ): Promise<PlatformPlanPrice> {
     const planPrice = await this.planPriceDAO.findById(id);
     if (!planPrice) throw new PlanPriceNotFoundError(id);
-    return this.planPriceDAO.update(id, data);
+    // The display name lives on the plan, not the price (T1).
+    if (data.displayName !== undefined) {
+      await this.prisma.platformPlan.update({ where: { id: planPrice.planId }, data: { name: data.displayName } });
+    }
+    const updated = data.isActive !== undefined ? await this.planPriceDAO.update(id, { isActive: data.isActive }) : planPrice;
+
+    // Propagate to provider plan objects, like the BYOP offering rename — providers
+    // without subscription_plan.update are skipped (their manifest has the manual step).
+    const planUpdate = {
+      ...(data.displayName !== undefined && { name: data.displayName }),
+      ...(data.isActive !== undefined && { active: data.isActive }),
+    };
+    if (Object.keys(planUpdate).length > 0 && planPrice.providerPlanRefs && typeof planPrice.providerPlanRefs === 'object') {
+      for (const [provider, ref] of Object.entries(planPrice.providerPlanRefs as Record<string, unknown>)) {
+        if (typeof ref !== 'string' || ref.length === 0 || !isProviderKey(provider)) continue;
+        const adapter = getPlatformProvider(provider);
+        if (!supports(adapter.manifest, 'subscription_plan.update')) continue;
+        try {
+          await adapter.updateSubscriptionPlan!(ref, planUpdate);
+        } catch (e) {
+          const detail = (e as { error?: { description?: string } } | null)?.error?.description ?? (e instanceof Error ? e.message : String(e));
+          throw new PaymentValidationError(`Saved, but ${adapter.manifest.brand.name} rejected the update: ${detail}`);
+        }
+      }
+    }
+    return updated;
   }
 
   async deletePlanPrice(id: string): Promise<void> {
@@ -885,18 +910,24 @@ export class PlatformPaymentService {
     }
     if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
 
-    await this.paymentDAO.create({
-      kind: 'refund',
-      projectId: original.projectId,
-      provider: original.provider,
-      environment: original.environment,
-      providerPaymentId: event.refundRef,
-      refundOfPaymentId: original.id,
-      amount,
-      currencyCode: original.currencyCode,
-      platformOrderId: original.platformOrderId,
-      platformSubscriptionId: original.platformSubscriptionId,
-    });
+    try {
+      await this.paymentDAO.create({
+        kind: 'refund',
+        projectId: original.projectId,
+        provider: original.provider,
+        environment: original.environment,
+        providerPaymentId: event.refundRef,
+        refundOfPaymentId: original.id,
+        amount,
+        currencyCode: original.currencyCode,
+        platformOrderId: original.platformOrderId,
+        platformSubscriptionId: original.platformSubscriptionId,
+      });
+    } catch (e) {
+      // refund.created + refund.updated arriving together can race past the dedupe check (T2)
+      if (e instanceof UniqueConstraintException) return 'refund already recorded';
+      throw e;
+    }
 
     if (original.platformOrderId && (await this.paymentDAO.sumForOrder(original.platformOrderId)) <= 0) {
       await this.orderDAO.updateIfStatus(original.platformOrderId, paymentFromStates('refunded'), { status: 'refunded' });

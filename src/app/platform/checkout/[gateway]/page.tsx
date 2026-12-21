@@ -224,10 +224,14 @@ export default async function PlatformGatewayPage({
                       {subscriptions.data.map((s) => (
                         <TableRow key={s.id}>
                           <TableCell>{s.platformPlanPrice?.plan.name ?? ''}</TableCell>
-                          <TableCell><StatusBadge status={s.status} /></TableCell>
+                          <TableCell><StatusBadge status={s.status} />
+                            {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                              <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                            )}
+                          </TableCell>
                           <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                           <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                          <TableCell className="flex gap-1"><RefreshSubscriptionButton id={s.id} /><CancelSubscriptionButton id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                          <TableCell className="flex gap-1"><RefreshSubscriptionButton id={s.id} /><CancelSubscriptionButton id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

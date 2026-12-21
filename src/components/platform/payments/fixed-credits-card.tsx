@@ -16,6 +16,7 @@ export function FixedCreditsCard({ gateway, payer, projectId, rateMinor, currenc
   const [credits, setCredits] = useState<number>(CREDIT_QUICK_PICKS[0]);
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
   const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const [blocked, setBlocked] = useState(false);
   const unapplied = field.code.trim() !== '' && !applied;
   const start = useStartCreditPurchase();
   const confirm = useConfirmCreditPurchase();
@@ -45,13 +46,14 @@ export function FixedCreditsCard({ gateway, payer, projectId, rateMinor, currenc
       </CardContent>
       <CardFooter>
         <Button disabled={start.isPending || field.pending} onClick={() => {
-          if (unapplied) { toast.error('Apply the code first or clear it'); return; }
+          if (unapplied) { setBlocked(true); toast.error('Apply the code first or clear it'); return; }
           flow.run({
             start: () => start.mutateAsync({ projectId, gateway, payerCountry: payer, credits, kind: 'fixed', discountCode: applied?.code }),
             confirm: confirm.mutateAsync,
             recordUrl: (id) => `/api/platform/payments/credit-purchases/${id}`,
           });
         }}>Buy credits</Button>
+        {blocked && unapplied && <p className="w-full text-sm text-destructive">Apply the code first or clear it</p>}
         {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
       </CardFooter>
     </Card>

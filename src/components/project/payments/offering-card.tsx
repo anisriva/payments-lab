@@ -27,8 +27,10 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
   const validateDiscount = useValidateProjectDiscount(projectId);
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
   const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const [blocked, setBlocked] = useState(false);
   const unapplied = field.code.trim() !== '' && !applied;
-  const guardCode = () => { if (unapplied) { toast.error('Apply the code first or clear it'); return true; } return false; };
+  const guardCode = () => { if (unapplied) { setBlocked(true); toast.error('Apply the code first or clear it'); return true; } return false; };
+  const blockedMsg = blocked && unapplied && <p className="w-full text-sm text-destructive">Apply the code first or clear it</p>;
   const flow = useCheckoutFlow();
   const form = useForm<ProjectOrderCreate>({
     resolver: zodResolver(projectOrderCreateSchema),
@@ -55,6 +57,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
               recordUrl: (id) => `/api/project/${projectId}/payments/subscriptions/${id}`,
             });
           }}>Subscribe</Button>
+          {blockedMsg}
           {startSub.error && <p className="w-full text-sm text-destructive">{startSub.error.message}</p>}
         </CardFooter>
       </Card>
@@ -90,6 +93,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
             </CardContent>
             <CardFooter className="flex-col items-start gap-2">
               <Button type="submit" disabled={startOrder.isPending || field.pending}>Pay</Button>
+              {blockedMsg}
               {startOrder.error && <p className="text-sm text-destructive">{startOrder.error.message}</p>}
             </CardFooter>
           </form>
@@ -114,6 +118,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
             recordUrl: (id) => `/api/project/${projectId}/payments/orders/${id}`,
           });
         }}>Buy</Button>
+        {blockedMsg}
         {startOrder.error && <p className="w-full text-sm text-destructive">{startOrder.error.message}</p>}
       </CardFooter>
     </Card>

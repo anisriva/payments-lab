@@ -19,6 +19,7 @@ export function SubscribeButton({ gateway, payer, projectId, planPriceId, hasAct
   const validateDiscount = useValidatePlatformDiscount();
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
   const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const [blocked, setBlocked] = useState(false);
   const unapplied = field.code.trim() !== '' && !applied;
   const flow = useCheckoutFlow();
   if (hasActivePlan) {
@@ -41,13 +42,14 @@ export function SubscribeButton({ gateway, payer, projectId, planPriceId, hasAct
         </DialogContent>
       </Dialog>
       <Button size="sm" disabled={startSub.isPending || field.pending} onClick={() => {
-        if (unapplied) { toast.error('Apply the code first or clear it'); return; }
+        if (unapplied) { setBlocked(true); toast.error('Apply the code first or clear it'); return; }
         flow.run({
           start: () => startSub.mutateAsync({ projectId, gateway, payerCountry: payer, planPriceId, discountCode: applied?.code }),
           confirm: confirmSub.mutateAsync,
           recordUrl: (id) => `/api/platform/payments/subscriptions/${id}`,
         });
       }}>Subscribe</Button>
+      {blocked && unapplied && <p className="text-sm text-destructive">Apply the code first or clear it</p>}
       {startSub.error && <p className="text-sm text-destructive">{startSub.error.message}</p>}
     </div>
   );

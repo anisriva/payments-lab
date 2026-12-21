@@ -11,6 +11,7 @@ import { ProjectSubscriptionDAO } from '@/lib/project/dao/payments/project-subsc
 import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
 import { ProjectDiscountDAO, type ProjectDiscountCreateInput } from '@/lib/project/dao/payments/project-discount-dao';
 import { assertDiscountUsable, normalizeDiscountCode, providerDiscountMissing } from '@/lib/common/services/payments/discount-rules';
+import { UniqueConstraintException } from '@/lib/common/exceptions';
 import type { PaymentProvider as ProviderAdapter, BillingInterval } from '@/lib/common/payments/core/contracts/provider';
 import { ProjectPaymentConnectionService } from './project-payment-connection-service';
 import { ensurePlanRef, readPlanRef } from '@/lib/common/services/payments/provider-plan-service';
@@ -781,17 +782,23 @@ export class ProjectPaymentService {
     }
     if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
 
-    await this.paymentDAO.create({
-      projectId: original.projectId,
-      kind: 'refund',
-      provider: original.provider,
-      providerPaymentId: event.refundRef,
-      refundOfPaymentId: original.id,
-      amount,
-      currencyCode: original.currencyCode,
-      projectOrderId: original.projectOrderId,
-      projectSubscriptionId: original.projectSubscriptionId,
-    });
+    try {
+      await this.paymentDAO.create({
+        projectId: original.projectId,
+        kind: 'refund',
+        provider: original.provider,
+        providerPaymentId: event.refundRef,
+        refundOfPaymentId: original.id,
+        amount,
+        currencyCode: original.currencyCode,
+        projectOrderId: original.projectOrderId,
+        projectSubscriptionId: original.projectSubscriptionId,
+      });
+    } catch (e) {
+      // refund.created + refund.updated arriving together can race past the dedupe check (T2)
+      if (e instanceof UniqueConstraintException) return 'refund already recorded';
+      throw e;
+    }
 
     if (original.projectOrderId && (await this.paymentDAO.sumForOrder(original.projectOrderId)) <= 0) {
       await this.orderDAO.updateIfStatus(original.projectOrderId, paymentFromStates('refunded'), { status: 'refunded' });

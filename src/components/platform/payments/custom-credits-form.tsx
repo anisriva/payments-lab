@@ -22,6 +22,7 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
   const validateDiscount = useValidatePlatformDiscount();
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
   const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const [blocked, setBlocked] = useState(false);
   const unapplied = field.code.trim() !== '' && !applied;
   const flow = useCheckoutFlow();
   const form = useForm<CreditPurchaseCreate>({
@@ -37,7 +38,7 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
       </CardHeader>
       <Form {...form}>
         <form onSubmit={form.handleSubmit((data) => {
-          if (unapplied) { toast.error('Apply the code first or clear it'); return; }
+          if (unapplied) { setBlocked(true); toast.error('Apply the code first or clear it'); return; }
           flow.run({
             start: () => start.mutateAsync({ ...data, discountCode: applied?.code }),
             confirm: confirm.mutateAsync,
@@ -69,6 +70,7 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
           </CardContent>
           <CardFooter>
             <Button type="submit" disabled={start.isPending || field.pending}>Buy credits</Button>
+            {blocked && unapplied && <p className="w-full text-sm text-destructive">Apply the code first or clear it</p>}
             {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
           </CardFooter>
         </form>
