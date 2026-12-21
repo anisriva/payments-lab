@@ -23,6 +23,8 @@ Give Folio a key that can do only what it needs.
 | Products | Write |
 | Subscriptions | Write |
 | Invoices | Read |
+| Coupons | Write |
+| Charges and Refunds | Write |
 | Webhook Endpoints, Event Destinations | Write |
 
    Stripe marks the webhook permission with a ⚠ because it's sensitive. Folio needs it to set up payment notifications for you (see "Good to know").

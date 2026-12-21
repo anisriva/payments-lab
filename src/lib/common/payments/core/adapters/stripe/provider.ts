@@ -9,6 +9,7 @@ import { STRIPE_MANIFEST } from './manifest';
 import { STRIPE_CREDENTIALS } from './credentials';
 import type {
   CredentialCheck,
+  DiscountInput,
   OneTimeCheckoutInput,
   PaymentEnvironment,
   PaymentStatusResult,
@@ -175,6 +176,7 @@ export class StripeProvider extends BasePaymentProvider {
         customer_email: input.buyer?.email,
         success_url: input.returnUrl,
         cancel_url: input.returnUrl,
+        ...(input.discount ? { discounts: [{ coupon: input.discount.ref ?? input.discount.code }] } : {}),
       },
       `folio:${ref}:checkout`,
     );
@@ -238,6 +240,7 @@ export class StripeProvider extends BasePaymentProvider {
       customer_email: input.buyer?.email,
       success_url: input.returnUrl,
       cancel_url: input.returnUrl,
+      ...(input.discount ? { discounts: [{ coupon: input.discount.ref ?? input.discount.code }] } : {}),
     });
     // No providerRef — session.subscription is null until paid (E5.3); services adopt it from the
     // first success event matched by our reference. totalCycles is ignored: Checkout has no parameter for it.
@@ -281,6 +284,43 @@ export class StripeProvider extends BasePaymentProvider {
       return paid?.payment?.payment_intent ?? null;
     } catch {
       return null; // best-effort — the charge row is still valid without it
+    }
+  }
+
+  /** Coupons are created lazily on first use and never deleted (E-S5 — deleting breaks open sessions). */
+  protected async doCreateDiscount(input: DiscountInput): Promise<{ providerRef: string; code: string }> {
+    const body: Record<string, unknown> = {
+      name: input.name ?? input.code,
+      duration: input.duration === 'repeating' ? 'repeating' : input.duration, // once | forever pass through
+      metadata: { folio_discount: input.discountId },
+    };
+    if (input.type === 'percentage') {
+      body.percent_off = input.value;
+    } else {
+      body.amount_off = input.value;
+      body.currency = input.currency!.toLowerCase();
+    }
+    if (input.duration === 'repeating') {
+      body.duration_in_months = (input.durationCycles ?? 1) * (input.interval === 'yearly' ? 12 : 1);
+    }
+    const coupon = await this.request<{ id?: string }>(
+      'POST', '/v1/coupons', body,
+      `folio:discount:${input.discountId}:${input.scope}`,
+    );
+    return { providerRef: coupon.id ?? '', code: input.code };
+  }
+
+  /** E-S7 probe: POST an invalid coupon — 4O3 means the key lacks Coupons Write, 4OO means it has it. */
+  async checkCouponsPermission(): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await this.request('POST', '/v1/coupons', { percent_off: 0, duration: 'once' });
+      return { ok: true };
+    } catch (e) {
+      const err = e as { statusCode?: number; code?: string; error?: { description?: string } };
+      if (err.statusCode === 403 && err.code === 'more_permissions_required') {
+        return { ok: false, detail: err.error?.description ?? "Missing 'Coupons' Write (coupon_write)" };
+      }
+      return { ok: true }; // validation failure — permission present
     }
   }
 

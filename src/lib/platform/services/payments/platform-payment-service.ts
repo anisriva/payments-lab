@@ -7,7 +7,7 @@ import { PlatformOfferingDAO, PlatformOfferingPriceDAO } from '@/lib/platform/da
 import { PlatformPaymentDAO } from '@/lib/platform/dao/payments/platform-payment-dao';
 import { PlatformProviderEventDAO } from '@/lib/platform/dao/payments/platform-provider-event-dao';
 import { PlatformDiscountDAO, type PlatformDiscountCreateInput } from '@/lib/platform/dao/payments/platform-discount-dao';
-import { assertDiscountUsable, normalizeDiscountCode } from '@/lib/common/services/payments/discount-rules';
+import { assertDiscountUsable, normalizeDiscountCode, providerDiscountMissing } from '@/lib/common/services/payments/discount-rules';
 import { ensurePlanRef } from '@/lib/common/services/payments/provider-plan-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
 import { CountryService } from '@/lib/common/services/catalog/country-service';
@@ -41,7 +41,7 @@ import {
   ProviderNotImplementedError,
 } from '@/lib/common/payments/core/errors';
 import type { CheckoutInstruction } from '@/lib/common/payments/core/contracts/checkout';
-import type { CheckoutMode, PaymentProvider, ProviderKey } from '@/lib/common/payments/core/contracts/provider';
+import type { BillingInterval, CheckoutMode, PaymentProvider, ProviderKey } from '@/lib/common/payments/core/contracts/provider';
 import type { ProviderManifest } from '@/lib/common/payments/core/contracts/manifest';
 import type { NormalizedEvent } from '@/lib/common/payments/core/contracts/events';
 import type { PaginationInput } from '@/types/common/pagination';
@@ -378,6 +378,41 @@ export class PlatformPaymentService {
     return { code: v.discount.code, discountAmountMinor: v.discountAmountMinor, finalAmountMinor: v.finalAmountMinor, currency: price.currencyCode };
   }
 
+  /**
+   * Lazily create the provider-side discount object for this provider and run the
+   * checkout with it. If the stored ref is gone (resource_missing at session create),
+   * recreate once and retry.
+   */
+  private async checkoutWithDiscount<T>(
+    applied: Awaited<ReturnType<PlatformPaymentService['validateDiscount']>> | null,
+    scope: string,
+    adapter: PaymentProvider,
+    interval: BillingInterval | undefined,
+    run: (discount?: { code: string; ref?: string }) => Promise<T>,
+  ): Promise<T> {
+    if (!applied || !supports(adapter.manifest, 'discount.apply')) return run();
+    const discount = applied.discount;
+    const createRef = async () => {
+      const created = await adapter.createDiscount!({
+        discountId: discount.id, scope, code: discount.code, name: discount.name,
+        type: discount.type, value: discount.value, currency: discount.currencyCode ?? undefined,
+        duration: discount.duration, durationCycles: discount.durationCycles ?? undefined, interval,
+      });
+      const refs = { ...((discount.providerDiscountRefs ?? {}) as Record<string, string>), [scope]: created.providerRef };
+      await this.discountDAO.setProviderRefs(discount.id, refs);
+      return { code: discount.code, ref: created.providerRef };
+    };
+    const stored = ((discount.providerDiscountRefs ?? {}) as Record<string, string>)[scope];
+    let ref = stored ? { code: discount.code, ref: stored } : await createRef();
+    try {
+      return await run(ref);
+    } catch (e) {
+      if (!providerDiscountMissing(e)) throw e;
+      ref = await createRef(); // provider object was deleted out-of-band — recreate once
+      return await run(ref);
+    }
+  }
+
   async startCreditPurchase(input: {
     gateway: string;
     projectId: string;
@@ -440,18 +475,19 @@ export class PlatformPaymentService {
     // 6. Create provider checkout (outside any transaction)
     let checkout;
     try {
-      checkout = await adapter.createOneTimeCheckout!({
-        reference: { kind: 'platform_order', id: order.id },
-        amount: { amountMinor: applied?.finalAmountMinor ?? amount, currency: price.currencyCode },
-        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
-        description: `${credits} AI credits`,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/platform/payments/credit-purchases/${order.id}`,
-          back: `/platform/checkout/${provider}`,
-          provider,
-        }),
-        context: { sku: 'ai_credits' },
-      });
+      checkout = await this.checkoutWithDiscount(applied, provider, adapter, undefined, (d) =>
+        adapter.createOneTimeCheckout!({
+          reference: { kind: 'platform_order', id: order.id },
+          amount: { amountMinor: d ? amount : (applied?.finalAmountMinor ?? amount), currency: price.currencyCode },
+          ...(d ? { discount: d } : {}),
+          description: `${credits} AI credits`,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/platform/payments/credit-purchases/${order.id}`,
+            back: `/platform/checkout/${provider}`,
+            provider,
+          }),
+          context: { sku: 'ai_credits' },
+        }));
     } catch (e) {
       await this.orderDAO.update(order.id, {
         status: 'failed',
@@ -556,18 +592,19 @@ export class PlatformPaymentService {
     // 5. Create provider subscription
     let checkout;
     try {
-      checkout = await adapter.createSubscription!({
-        reference: { kind: 'platform_subscription', id: subscription.id },
-        planRef,
-        totalCycles: SUBSCRIPTION_TOTAL_CYCLES[planPrice.billingMode],
-        description: planPrice.plan.name,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/platform/payments/subscriptions/${subscription.id}`,
-          back: `/platform/checkout/${provider}`,
-          provider,
-        }),
-        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
-      });
+      checkout = await this.checkoutWithDiscount(applied, provider, adapter, planPrice.billingMode, (d) =>
+        adapter.createSubscription!({
+          reference: { kind: 'platform_subscription', id: subscription.id },
+          planRef,
+          totalCycles: SUBSCRIPTION_TOTAL_CYCLES[planPrice.billingMode],
+          description: planPrice.plan.name,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/platform/payments/subscriptions/${subscription.id}`,
+            back: `/platform/checkout/${provider}`,
+            provider,
+          }),
+          ...(d ? { discount: d } : {}),
+        }));
     } catch (e) {
       await this.subscriptionDAO.update(subscription.id, {
         status: 'canceled',

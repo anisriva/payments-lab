@@ -10,7 +10,8 @@ import { ProjectOrderDAO } from '@/lib/project/dao/payments/project-order-dao';
 import { ProjectSubscriptionDAO } from '@/lib/project/dao/payments/project-subscription-dao';
 import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
 import { ProjectDiscountDAO, type ProjectDiscountCreateInput } from '@/lib/project/dao/payments/project-discount-dao';
-import { assertDiscountUsable, normalizeDiscountCode } from '@/lib/common/services/payments/discount-rules';
+import { assertDiscountUsable, normalizeDiscountCode, providerDiscountMissing } from '@/lib/common/services/payments/discount-rules';
+import type { PaymentProvider as ProviderAdapter, BillingInterval } from '@/lib/common/payments/core/contracts/provider';
 import { ProjectPaymentConnectionService } from './project-payment-connection-service';
 import { ensurePlanRef, readPlanRef } from '@/lib/common/services/payments/provider-plan-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
@@ -310,6 +311,41 @@ export class ProjectPaymentService {
     return { code: v.discount.code, discountAmountMinor: v.discountAmountMinor, finalAmountMinor: v.finalAmountMinor, currency: price.currencyCode };
   }
 
+  /**
+   * Lazily create the provider-side discount object for this connection and run the
+   * checkout with it. If the stored ref is gone (resource_missing at session create),
+   * recreate once and retry.
+   */
+  private async checkoutWithDiscount<T>(
+    applied: Awaited<ReturnType<ProjectPaymentService['validateDiscount']>> | null,
+    scope: string,
+    adapter: ProviderAdapter,
+    interval: BillingInterval | undefined,
+    run: (discount?: { code: string; ref?: string }) => Promise<T>,
+  ): Promise<T> {
+    if (!applied || !supports(adapter.manifest, 'discount.apply')) return run();
+    const discount = applied.discount;
+    const createRef = async () => {
+      const created = await adapter.createDiscount!({
+        discountId: discount.id, scope, code: discount.code, name: discount.name,
+        type: discount.type, value: discount.value, currency: discount.currencyCode ?? undefined,
+        duration: discount.duration, durationCycles: discount.durationCycles ?? undefined, interval,
+      });
+      const refs = { ...((discount.providerDiscountRefs ?? {}) as Record<string, string>), [scope]: created.providerRef };
+      await this.discountDAO.setProviderRefs(discount.id, refs);
+      return { code: discount.code, ref: created.providerRef };
+    };
+    const stored = ((discount.providerDiscountRefs ?? {}) as Record<string, string>)[scope];
+    let ref = stored ? { code: discount.code, ref: stored } : await createRef();
+    try {
+      return await run(ref);
+    } catch (e) {
+      if (!providerDiscountMissing(e)) throw e;
+      ref = await createRef(); // provider object was deleted out-of-band — recreate once
+      return await run(ref);
+    }
+  }
+
   async startOrder(projectId: string, input: { provider: string; offeringId: string; buyerEmail: string; amountMinor?: number; discountCode?: string }): Promise<{ recordId: string; provider: DbProvider; instruction: CheckoutInstruction }> {
     const offering = await this.offeringDAO.findById(input.offeringId);
     if (!offering || offering.projectId !== projectId || !offering.isActive) throw new OfferingNotFoundError(input.offeringId);
@@ -360,19 +396,20 @@ export class ProjectPaymentService {
 
     let checkout;
     try {
-      checkout = await adapter.createOneTimeCheckout!({
-        reference: { kind: 'project_order', id: order.id },
-        amount: { amountMinor: applied?.finalAmountMinor ?? unitAmount, currency: price.currencyCode },
-        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
-        description: offering.name,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/project/${projectId}/payments/orders/${order.id}`,
-          back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
-          provider: connection.provider,
-        }),
-        buyer: { email: input.buyerEmail },
-        context: { projectId },
-      });
+      checkout = await this.checkoutWithDiscount(applied, connection.id, adapter, undefined, (d) =>
+        adapter.createOneTimeCheckout!({
+          reference: { kind: 'project_order', id: order.id },
+          amount: { amountMinor: d ? unitAmount : (applied?.finalAmountMinor ?? unitAmount), currency: price.currencyCode },
+          ...(d ? { discount: d } : {}),
+          description: offering.name,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/project/${projectId}/payments/orders/${order.id}`,
+            back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
+            provider: connection.provider,
+          }),
+          buyer: { email: input.buyerEmail },
+          context: { projectId },
+        }));
     } catch (e) {
       await this.orderDAO.update(order.id, { status: 'failed', failureReason: e instanceof Error ? e.message : 'Unknown error' });
       throw e;
@@ -452,20 +489,21 @@ export class ProjectPaymentService {
 
     let checkout;
     try {
-      checkout = await adapter.createSubscription!({
-        reference: { kind: 'project_subscription', id: subscription.id },
-        planRef,
-        totalCycles: SUBSCRIPTION_TOTAL_CYCLES[price.billingMode!],
-        description: offering.name,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/project/${projectId}/payments/subscriptions/${subscription.id}`,
-          back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
-          provider: connection.provider,
-        }),
-        buyer: { email: input.buyerEmail },
-        ...(applied && supports(adapter.manifest, 'discount.apply') ? { discount: { code: applied.discount.code } } : {}),
-        context: { projectId },
-      });
+      checkout = await this.checkoutWithDiscount(applied, connection.id, adapter, price.billingMode!, (d) =>
+        adapter.createSubscription!({
+          reference: { kind: 'project_subscription', id: subscription.id },
+          planRef,
+          totalCycles: SUBSCRIPTION_TOTAL_CYCLES[price.billingMode!],
+          description: offering.name,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/project/${projectId}/payments/subscriptions/${subscription.id}`,
+            back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
+            provider: connection.provider,
+          }),
+          buyer: { email: input.buyerEmail },
+          ...(d ? { discount: d } : {}),
+          context: { projectId },
+        }));
     } catch (e) {
       await this.subscriptionDAO.update(subscription.id, { status: 'canceled', failureReason: e instanceof Error ? e.message : 'Unknown error' });
       throw e;

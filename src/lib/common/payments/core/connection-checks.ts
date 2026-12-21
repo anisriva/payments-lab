@@ -5,7 +5,7 @@ import type { PaymentProvider, ProviderWebhook } from './contracts/provider';
 import type { ProviderRule } from './selector';
 
 export type ValidationCheckKey =
-  | 'receiver_country' | 'key_mode' | 'keys_valid' | 'subscriptions_available' | 'webhook_registered';
+  | 'receiver_country' | 'key_mode' | 'keys_valid' | 'subscriptions_available' | 'coupons_permission' | 'webhook_registered';
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skipped';
 
@@ -61,6 +61,7 @@ const CHECK_DEFS: Record<ValidationCheckKey, { label: string; blocking: boolean 
   key_mode: { label: 'Key matches test/live mode', blocking: true },
   keys_valid: { label: 'Keys accepted by the provider', blocking: true },
   subscriptions_available: { label: 'Subscriptions available on this account', blocking: false },
+  coupons_permission: { label: 'Coupons permission', blocking: false },
   webhook_registered: { label: 'Webhook registered', blocking: false },
 };
 
@@ -96,7 +97,7 @@ export async function runConnectionChecks(
       push('receiver_country', 'pass', `${context.receiverCountry} allowed`);
     } else {
       push('receiver_country', 'fail', `${name} cannot receive payments in ${context.receiverCountry}`);
-      skipRest('key_mode', 'keys_valid', 'subscriptions_available', 'webhook_registered');
+      skipRest('key_mode', 'keys_valid', 'subscriptions_available', 'coupons_permission', 'webhook_registered');
       return { report };
     }
   } else {
@@ -109,7 +110,7 @@ export async function runConnectionChecks(
     credentialCheck = await adapter.verifyCredentials();
   } catch (e) {
     push('key_mode', 'fail', describe(e));
-    skipRest('keys_valid', 'subscriptions_available', 'webhook_registered');
+    skipRest('keys_valid', 'subscriptions_available', 'coupons_permission', 'webhook_registered');
     return { report };
   }
   if (credentialCheck.valid) {
@@ -117,12 +118,12 @@ export async function runConnectionChecks(
     push('keys_valid', 'pass', 'accepted');
   } else if (credentialCheck.reason === 'wrong_mode') {
     push('key_mode', 'fail', credentialCheck.detail);
-    skipRest('keys_valid', 'subscriptions_available', 'webhook_registered');
+    skipRest('keys_valid', 'subscriptions_available', 'coupons_permission', 'webhook_registered');
     return { report };
   } else {
     push('key_mode', 'pass', 'key mode matches');
     push('keys_valid', 'fail', credentialCheck.detail || `${name} rejected the credentials`);
-    skipRest('subscriptions_available', 'webhook_registered');
+    skipRest('subscriptions_available', 'coupons_permission', 'webhook_registered');
     return { report };
   }
 
@@ -140,6 +141,22 @@ export async function runConnectionChecks(
     }
   } else {
     push('subscriptions_available', 'skipped', `${name} can't check this — verify manually before selling recurring offerings`);
+  }
+
+  // 3b. Coupons Write — non-blocking probe (Stripe only, E-S7; nothing is created either way)
+  if (adapter.checkCouponsPermission) {
+    try {
+      const probe = await adapter.checkCouponsPermission();
+      if (probe.ok) {
+        push('coupons_permission', 'pass', 'Coupons Write present');
+      } else {
+        push('coupons_permission', 'fail', probe.detail ?? "Missing 'Coupons' Write — add it to the key to sell with discount codes");
+      }
+    } catch (e) {
+      push('coupons_permission', 'warn', describe(e));
+    }
+  } else {
+    push('coupons_permission', 'skipped', '');
   }
 
   // 4. Webhook — delete → disable → manual step is handled by the caller on disconnect

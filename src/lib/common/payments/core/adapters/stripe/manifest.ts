@@ -51,8 +51,8 @@ export const STRIPE_MANIFEST = defineManifest({
       },
     },
     'refund.read': { supported: false },
-    'discount.create': { supported: false },
-    'discount.apply': { supported: false },
+    'discount.create': { supported: true },
+    'discount.apply': { supported: true },
     // ── Webhook management ──
     'webhook.read': { supported: true },                    // Step 2
     'webhook.write': { supported: true },                   // Step 2 — secret returned only on create (§1.11 #1)
