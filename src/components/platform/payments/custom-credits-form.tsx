@@ -7,7 +7,8 @@ import { useCheckoutFlow } from '@/hooks/common/payments/use-checkout-flow';
 import { useStartCreditPurchase } from '@/hooks/platform/payments/use-start-credit-purchase';
 import { useConfirmCreditPurchase } from '@/hooks/platform/payments/use-confirm-credit-purchase';
 import { useValidatePlatformDiscount, type DiscountPreview } from '@/hooks/platform/payments/use-platform-discounts';
-import { DiscountCodeField } from '@/components/common/payments/discount-code-field';
+import { DiscountCodeField, type DiscountFieldState } from '@/components/common/payments/discount-code-field';
+import { toast } from 'sonner';
 import { MIN_CREDITS, MAX_CREDITS } from '@/lib/common/services/payments/payment-constants';
 import { formatMoney } from '@/lib/common/helpers/money';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,8 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
   const confirm = useConfirmCreditPurchase();
   const validateDiscount = useValidatePlatformDiscount();
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
+  const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const unapplied = field.code.trim() !== '' && !applied;
   const flow = useCheckoutFlow();
   const form = useForm<CreditPurchaseCreate>({
     resolver: zodResolver(creditPurchaseCreateSchema),
@@ -33,13 +36,14 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
         <CardDescription>Any credit amount between {MIN_CREDITS} and {MAX_CREDITS}</CardDescription>
       </CardHeader>
       <Form {...form}>
-        <form onSubmit={form.handleSubmit((data) =>
+        <form onSubmit={form.handleSubmit((data) => {
+          if (unapplied) { toast.error('Apply the code first or clear it'); return; }
           flow.run({
             start: () => start.mutateAsync({ ...data, discountCode: applied?.code }),
             confirm: confirm.mutateAsync,
             recordUrl: (id) => `/api/platform/payments/credit-purchases/${id}`,
-          })
-        )}>
+          });
+        })}>
           <CardContent className="space-y-3">
             <FormField control={form.control} name="credits" render={({ field }) => (
               <FormItem>
@@ -60,10 +64,11 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
             <DiscountCodeField
               onValidate={(code) => validateDiscount.mutateAsync({ code, gateway, payerCountry: payer, kind: 'credits', credits })}
               onApplied={setApplied}
+              onState={setField}
             />
           </CardContent>
           <CardFooter>
-            <Button type="submit" disabled={start.isPending}>Buy credits</Button>
+            <Button type="submit" disabled={start.isPending || field.pending}>Buy credits</Button>
             {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
           </CardFooter>
         </form>

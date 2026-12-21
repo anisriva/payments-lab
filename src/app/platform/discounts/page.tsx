@@ -1,3 +1,4 @@
+export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/common/connectors/prisma';
 import { PlatformPaymentService } from '@/lib/platform/services/payments/platform-payment-service';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';

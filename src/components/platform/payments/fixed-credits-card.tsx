@@ -7,13 +7,16 @@ import { useCheckoutFlow } from '@/hooks/common/payments/use-checkout-flow';
 import { useStartCreditPurchase } from '@/hooks/platform/payments/use-start-credit-purchase';
 import { useConfirmCreditPurchase } from '@/hooks/platform/payments/use-confirm-credit-purchase';
 import { useValidatePlatformDiscount, type DiscountPreview } from '@/hooks/platform/payments/use-platform-discounts';
-import { DiscountCodeField } from '@/components/common/payments/discount-code-field';
+import { DiscountCodeField, type DiscountFieldState } from '@/components/common/payments/discount-code-field';
+import { toast } from 'sonner';
 import { CREDIT_QUICK_PICKS } from '@/lib/common/services/payments/payment-constants';
 import { formatMoney } from '@/lib/common/helpers/money';
 
 export function FixedCreditsCard({ gateway, payer, projectId, rateMinor, currencyCode }: { gateway: string; payer: string; projectId: string; rateMinor: number; currencyCode: string }) {
   const [credits, setCredits] = useState<number>(CREDIT_QUICK_PICKS[0]);
   const [applied, setApplied] = useState<DiscountPreview | null>(null);
+  const [field, setField] = useState<DiscountFieldState>({ code: '', pending: false });
+  const unapplied = field.code.trim() !== '' && !applied;
   const start = useStartCreditPurchase();
   const confirm = useConfirmCreditPurchase();
   const validateDiscount = useValidatePlatformDiscount();
@@ -37,16 +40,18 @@ export function FixedCreditsCard({ gateway, payer, projectId, rateMinor, currenc
         <DiscountCodeField
           onValidate={(code) => validateDiscount.mutateAsync({ code, gateway, payerCountry: payer, kind: 'credits', credits })}
           onApplied={setApplied}
+          onState={setField}
         />
       </CardContent>
       <CardFooter>
-        <Button disabled={start.isPending} onClick={() =>
+        <Button disabled={start.isPending || field.pending} onClick={() => {
+          if (unapplied) { toast.error('Apply the code first or clear it'); return; }
           flow.run({
             start: () => start.mutateAsync({ projectId, gateway, payerCountry: payer, credits, kind: 'fixed', discountCode: applied?.code }),
             confirm: confirm.mutateAsync,
             recordUrl: (id) => `/api/platform/payments/credit-purchases/${id}`,
-          })
-        }>Buy credits</Button>
+          });
+        }}>Buy credits</Button>
         {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
       </CardFooter>
     </Card>

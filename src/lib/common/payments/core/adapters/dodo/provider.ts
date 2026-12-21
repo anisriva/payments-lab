@@ -162,7 +162,8 @@ export class DodoProvider extends BasePaymentProvider {
       customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
       return_url: input.returnUrl,
       metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
-      ...(input.discount ? { discount_codes: [input.discount.code], feature_flags: { allow_discount_code: false } } : {}),
+      ...(input.discount ? { discount_codes: [input.discount.code] } : {}),
+      feature_flags: { allow_discount_code: false }, // codes always go through Folio, never Dodo's own field
     });
     return { providerRef: session.session_id, instruction: { kind: 'redirect', url: session.checkout_url } };
   }
@@ -224,7 +225,8 @@ export class DodoProvider extends BasePaymentProvider {
       customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
       return_url: input.returnUrl,
       metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
-      ...(input.discount ? { discount_codes: [input.discount.code], feature_flags: { allow_discount_code: false } } : {}),
+      ...(input.discount ? { discount_codes: [input.discount.code] } : {}),
+      feature_flags: { allow_discount_code: false },
     });
     // No providerRef — the real sub_ id only exists after payment; services adopt it from the
     // first success event matched by our reference (IMPL-DODO §1.11). totalCycles is ignored:

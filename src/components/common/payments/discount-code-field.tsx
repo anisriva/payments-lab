@@ -1,24 +1,36 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatMoney } from '@/lib/common/helpers/money';
 import type { DiscountPreview } from '@/hooks/platform/payments/use-platform-discounts';
 
+export type DiscountFieldState = {
+  /** The raw code as typed — non-empty means the buyer expects a discount. */
+  code: string;
+  /** An Apply request is in flight. */
+  pending: boolean;
+};
+
 /**
  * Checkout "discount code" input + Apply button. `onValidate` calls the
  * audience's validate endpoint; the field shows the error or the new total.
+ * `onState` reports {code, pending} so the submit button can gate on it.
  */
 export function DiscountCodeField({
   onValidate,
   onApplied,
+  onState,
 }: {
   onValidate: (code: string) => Promise<DiscountPreview>;
   onApplied: (preview: DiscountPreview | null) => void;
+  onState?: (state: DiscountFieldState) => void;
 }) {
   const [code, setCode] = useState('');
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<{ ok: true; preview: DiscountPreview } | { ok: false; message: string } | null>(null);
+
+  useEffect(() => { onState?.({ code, pending }); }, [code, pending, onState]);
 
   async function apply() {
     if (!code.trim()) return;
