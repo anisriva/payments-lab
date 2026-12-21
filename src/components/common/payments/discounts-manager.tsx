@@ -70,11 +70,13 @@ export function DiscountsManager({
   onCreate,
   onToggle,
   priceOptions = [],
+  createError,
 }: {
   title?: string;
   description?: string;
   discounts: DiscountRowUI[];
   pending: boolean;
+  createError?: string | null;
   onCreate: (values: DiscountFormValues & { priceIds: string[] }) => Promise<void> | void;
   onToggle: (id: string, isActive: boolean) => void;
   priceOptions?: { id: string; label: string }[];
@@ -202,6 +204,7 @@ export function DiscountsManager({
                     </div>
                   </FormItem>
                 )}
+                {createError && <p className="text-sm text-destructive">{createError}</p>}
                 <Button type="submit" disabled={pending}>Create</Button>
               </form>
             </Form>

@@ -260,8 +260,9 @@ export class DodoProvider extends BasePaymentProvider {
       body.amount = input.value * 100; // basis points (E-P1)
     } else {
       body.type = 'flat';
+      body.amount = input.value; // required alongside currency_options (E-P4 re-run body)
       body.currency_options = [{ // required — 422 DISCOUNT_CURRENCY_OPTION_INVALID without it (E-P4)
-        currency: input.currency, is_default: true, max_amount_possible: input.value,
+        currency: input.currency?.toUpperCase(), is_default: true, max_amount_possible: input.value,
       }];
     }
     const created = await this.request<{ discount_id: string }>('POST', '/discounts', body);

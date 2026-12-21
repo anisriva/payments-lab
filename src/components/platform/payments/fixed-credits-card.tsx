@@ -47,6 +47,7 @@ export function FixedCreditsCard({ gateway, payer, projectId, rateMinor, currenc
             recordUrl: (id) => `/api/platform/payments/credit-purchases/${id}`,
           })
         }>Buy credits</Button>
+        {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
       </CardFooter>
     </Card>
   );

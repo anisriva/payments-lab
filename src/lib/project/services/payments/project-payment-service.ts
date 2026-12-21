@@ -326,11 +326,18 @@ export class ProjectPaymentService {
     if (!applied || !supports(adapter.manifest, 'discount.apply')) return run();
     const discount = applied.discount;
     const createRef = async () => {
-      const created = await adapter.createDiscount!({
-        discountId: discount.id, scope, code: discount.code, name: discount.name,
-        type: discount.type, value: discount.value, currency: discount.currencyCode ?? undefined,
-        duration: discount.duration, durationCycles: discount.durationCycles ?? undefined, interval,
-      });
+      let created;
+      try {
+        created = await adapter.createDiscount!({
+          discountId: discount.id, scope, code: discount.code, name: discount.name,
+          type: discount.type, value: discount.value, currency: discount.currencyCode ?? undefined,
+          duration: discount.duration, durationCycles: discount.durationCycles ?? undefined, interval,
+        });
+      } catch (e) {
+        const detail = (e as { error?: { description?: string } } | null)?.error?.description;
+        log(`createDiscount failed for ${discount.code} on ${scope}: ${detail ?? String(e)}`, e, 'error');
+        throw e;
+      }
       const refs = { ...((discount.providerDiscountRefs ?? {}) as Record<string, string>), [scope]: created.providerRef };
       await this.discountDAO.setProviderRefs(discount.id, refs);
       return { code: discount.code, ref: created.providerRef };

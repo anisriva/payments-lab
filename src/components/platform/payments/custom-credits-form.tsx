@@ -64,6 +64,7 @@ export function CustomCreditsForm({ gateway, payer, projectId, rateMinor, curren
           </CardContent>
           <CardFooter>
             <Button type="submit" disabled={start.isPending}>Buy credits</Button>
+            {start.error && <p className="w-full text-sm text-destructive">{start.error.message}</p>}
           </CardFooter>
         </form>
       </Form>

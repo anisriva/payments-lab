@@ -50,6 +50,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
               recordUrl: (id) => `/api/project/${projectId}/payments/subscriptions/${id}`,
             })
           }>Subscribe</Button>
+          {startSub.error && <p className="w-full text-sm text-destructive">{startSub.error.message}</p>}
         </CardFooter>
       </Card>
     );
@@ -81,7 +82,10 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
               )} />
               <DiscountCodeField onValidate={validate(form.getValues('amountMinor'))} onApplied={setApplied} />
             </CardContent>
-            <CardFooter><Button type="submit" disabled={startOrder.isPending}>Pay</Button></CardFooter>
+            <CardFooter className="flex-col items-start gap-2">
+              <Button type="submit" disabled={startOrder.isPending}>Pay</Button>
+              {startOrder.error && <p className="text-sm text-destructive">{startOrder.error.message}</p>}
+            </CardFooter>
           </form>
         </Form>
       </Card>
@@ -103,6 +107,7 @@ export function OfferingCard({ projectId, offering, buyer, provider }: { project
             recordUrl: (id) => `/api/project/${projectId}/payments/orders/${id}`,
           })
         }>Buy</Button>
+        {startOrder.error && <p className="w-full text-sm text-destructive">{startOrder.error.message}</p>}
       </CardFooter>
     </Card>
   );

@@ -43,6 +43,7 @@ export function SubscribeButton({ gateway, payer, projectId, planPriceId, hasAct
           recordUrl: (id) => `/api/platform/payments/subscriptions/${id}`,
         })
       }>Subscribe</Button>
+      {startSub.error && <p className="text-sm text-destructive">{startSub.error.message}</p>}
     </div>
   );
 }
