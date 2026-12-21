@@ -6,6 +6,7 @@ import { toNormalizedEvent } from './events';
 import { encodeReference } from '../../reference';
 import type {
   CredentialCheck,
+  DiscountInput,
   OneTimeCheckoutInput,
   PaymentEnvironment,
   PaymentStatusResult,
@@ -161,6 +162,7 @@ export class DodoProvider extends BasePaymentProvider {
       customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
       return_url: input.returnUrl,
       metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
+      ...(input.discount ? { discount_codes: [input.discount.code], feature_flags: { allow_discount_code: false } } : {}),
     });
     return { providerRef: session.session_id, instruction: { kind: 'redirect', url: session.checkout_url } };
   }
@@ -222,6 +224,7 @@ export class DodoProvider extends BasePaymentProvider {
       customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
       return_url: input.returnUrl,
       metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
+      ...(input.discount ? { discount_codes: [input.discount.code], feature_flags: { allow_discount_code: false } } : {}),
     });
     // No providerRef — the real sub_ id only exists after payment; services adopt it from the
     // first success event matched by our reference (IMPL-DODO §1.11). totalCycles is ignored:
@@ -239,6 +242,30 @@ export class DodoProvider extends BasePaymentProvider {
     if (sub.previous_billing_date) result.currentPeriodStart = new Date(sub.previous_billing_date);
     if (sub.next_billing_date) result.currentPeriodEnd = new Date(sub.next_billing_date);
     return result;
+  }
+
+  /** Discounts are created lazily on first use and never deleted (rule 10). */
+  protected async doCreateDiscount(input: DiscountInput): Promise<{ providerRef: string; code: string }> {
+    const body: Record<string, unknown> = {
+      code: input.code.toUpperCase(), // Dodo upper-cases codes anyway (E-P1.3)
+      name: input.name ?? input.code,
+      ...(input.duration === 'repeating'
+        ? { subscription_cycles: input.durationCycles ?? 1 }
+        : input.duration === 'once'
+          ? { subscription_cycles: 1 }
+          : {}), // forever → omitted
+    };
+    if (input.type === 'percentage') {
+      body.type = 'percentage';
+      body.amount = input.value * 100; // basis points (E-P1)
+    } else {
+      body.type = 'flat';
+      body.currency_options = [{ // required — 422 DISCOUNT_CURRENCY_OPTION_INVALID without it (E-P4)
+        currency: input.currency, is_default: true, max_amount_possible: input.value,
+      }];
+    }
+    const created = await this.request<{ discount_id: string }>('POST', '/discounts', body);
+    return { providerRef: created.discount_id, code: input.code };
   }
 
   protected async doCancelSubscription(providerRef: string, opts: { atPeriodEnd: boolean }): Promise<void> {

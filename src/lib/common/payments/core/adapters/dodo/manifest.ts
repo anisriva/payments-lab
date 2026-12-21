@@ -37,8 +37,8 @@ export const DODO_MANIFEST = defineManifest({
       },
     },
     'refund.read': OFF,                                   // GET /refunds/{id} exists — not researched
-    'discount.create': OFF,                               // POST /discounts exists — not researched
-    'discount.apply': OFF,                                // checkout discount_codes exists — not researched
+    'discount.create': { supported: true },
+    'discount.apply': { supported: true },
     'webhook.read': { supported: true },                  // GET /webhooks (list_webhooks)
     'webhook.write': { supported: true },                 // POST /webhooks, PATCH /webhooks/{id}; secret via GET /webhooks/{id}/secret
     'webhook.disable': { supported: true },               // PATCH /webhooks/{id} { disabled: true }

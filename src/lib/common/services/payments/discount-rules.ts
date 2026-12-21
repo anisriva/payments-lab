@@ -28,9 +28,10 @@ export type ValidatedDiscount<T extends DiscountRow> = {
 
 /** True when a provider call failed because the lazily-created discount object is gone (recreate once). */
 export function providerDiscountMissing(e: unknown): boolean {
-  const code = (e as { code?: string } | null)?.code;
-  const msg = (e as { error?: { description?: string } } | null)?.error?.description ?? (e instanceof Error ? e.message : '');
-  return code === 'resource_missing' || /no such coupon|resource_missing|not_found/i.test(msg ?? '');
+  const err = e as { statusCode?: number; code?: string; error?: { description?: string } } | null;
+  const msg = err?.error?.description ?? (e instanceof Error ? e.message : '');
+  return err?.statusCode === 404 || err?.code === 'resource_missing'
+    || /no such coupon|resource_missing|not_found|not found/i.test(msg ?? '');
 }
 
 /** Codes are case-insensitive; stored upper-cased. */

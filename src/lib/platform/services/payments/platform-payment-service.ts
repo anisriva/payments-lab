@@ -409,7 +409,12 @@ export class PlatformPaymentService {
     } catch (e) {
       if (!providerDiscountMissing(e)) throw e;
       ref = await createRef(); // provider object was deleted out-of-band — recreate once
-      return await run(ref);
+      try {
+        return await run(ref);
+      } catch (e2) {
+        if (providerDiscountMissing(e2)) throw new PaymentValidationError('This code is no longer valid');
+        throw e2;
+      }
     }
   }
 
