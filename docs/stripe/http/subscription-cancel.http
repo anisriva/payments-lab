@@ -1,0 +1,27 @@
+@baseUrl = https://api.stripe.com
+@apiVersion = 2026-11-18.endive
+@rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
+# The sub_… from E5.5 (not secret).
+@subscriptionId = REPLACE_WITH_SUB_ID_FROM_E5
+
+# E7 — cancel at period end, then now (IMPL-STRIPE §1.5, Q7).
+
+### E7.1 Cancel at period end. Expect 200: "status": "active", "cancel_at_period_end": true.
+# Event expected: customer.subscription.updated (status still active) → our mapping: subscription.activated, no change.
+POST {{baseUrl}}/v1/subscriptions/{{subscriptionId}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+cancel_at_period_end=true
+
+### E7.2 Cancel now. Expect 200: "status": "canceled", "canceled_at" set.
+# Event expected: customer.subscription.deleted → subscription.cancelled ("already canceled" after our own cancel).
+DELETE {{baseUrl}}/v1/subscriptions/{{subscriptionId}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+
+### E7.3 Cancel again → expect 400/404; record the body (the service may cancel an already-canceled subscription).
+DELETE {{baseUrl}}/v1/subscriptions/{{subscriptionId}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}

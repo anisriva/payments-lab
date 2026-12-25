@@ -1,0 +1,52 @@
+@baseUrl = https://api.stripe.com
+@apiVersion = 2026-11-18.endive
+@rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
+
+# E3 — webhook endpoint management (IMPL-STRIPE §1.6, §1.11 #1, Q3). Uses a throwaway URL; deleted at the end.
+# Never paste a "secret" value back — only say whether it was present and its prefix.
+
+### E3.1 Create with a pinned api_version. Expect 200: id "we_…", "secret": "whsec_…" (present), "api_version": "2026-11-18.endive", "status": "enabled".
+# No secret → §1.11 #1 must read it elsewhere (Workbench reveal only) and the design changes.
+# @name e3Create
+POST {{baseUrl}}/v1/webhook_endpoints
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+url=https://example.com/folio-stripe-e3&enabled_events[]=checkout.session.completed&enabled_events[]=invoice.paid&api_version={{apiVersion}}&description=Folio%20E3%20(delete%20me)&metadata[folio]=e3
+
+### E3.2 List. Expect the endpoint in "data" WITHOUT "secret"; "has_more" present. Confirms we match by exact URL.
+GET {{baseUrl}}/v1/webhook_endpoints?limit=100
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+
+### E3.3 Retrieve. Expect no "secret" (spec: "Only returned at creation").
+GET {{baseUrl}}/v1/webhook_endpoints/{{e3Create.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+
+### E3.4 Update events + disable. Expect 200, "status": "disabled", enabled_events updated, still no "secret".
+POST {{baseUrl}}/v1/webhook_endpoints/{{e3Create.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+enabled_events[]=checkout.session.completed&enabled_events[]=customer.subscription.deleted&disabled=true
+
+### E3.5 Try to change api_version on update. Expect 400 (unknown/immutable parameter) — confirms the recreate rule in §1.11 #1(e).
+POST {{baseUrl}}/v1/webhook_endpoints/{{e3Create.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+Content-Type: application/x-www-form-urlencoded
+
+api_version=2026-10-28.endive
+
+### E3.6 Delete. Expect 200 { "id": "we_…", "object": "webhook_endpoint", "deleted": true }
+DELETE {{baseUrl}}/v1/webhook_endpoints/{{e3Create.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
+
+### E3.7 Delete again. Expect 404 (error.code "resource_missing"). Record it: decides how removeWebhook should treat "already gone".
+DELETE {{baseUrl}}/v1/webhook_endpoints/{{e3Create.response.body.$.id}}
+Authorization: Bearer {{rak}}
+Stripe-Version: {{apiVersion}}
