@@ -87,15 +87,6 @@ export interface ProjectOrderCreateInput {
   paidAt?: Date | null;
 }
 
-export interface ProjectOrderUpdateInput {
-  providerOrderId?: string | null;
-  providerPaymentId?: string | null;
-  status?: PaymentStatus;
-  failureReason?: string | null;
-  paidAt?: Date | null;
-  fulfilledAt?: Date | null;
-}
-
 export interface ProjectSubscriptionCreateInput {
   projectId: string;
   projectUserId: string;
@@ -107,16 +98,6 @@ export interface ProjectSubscriptionCreateInput {
   discountAmount?: number;
   provider: PaymentProvider;
   environment: PaymentEnvironment;
-  providerSubscriptionId?: string | null;
-  status?: SubscriptionStatus;
-  currentPeriodStart?: Date | null;
-  currentPeriodEnd?: Date | null;
-  cancelAtPeriodEnd?: boolean;
-  canceledAt?: Date | null;
-  failureReason?: string | null;
-}
-
-export interface ProjectSubscriptionUpdateInput {
   providerSubscriptionId?: string | null;
   status?: SubscriptionStatus;
   currentPeriodStart?: Date | null;

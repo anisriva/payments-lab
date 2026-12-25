@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { FEATURES, supports, type ProviderFeature } from './contracts/features';
 import type { ProviderManifest } from './contracts/manifest';
 import type { CredentialModule } from './contracts/credentials';
-import type { PaymentEnvironment, PaymentFlow, PaymentProvider, ProviderKey } from './contracts/provider';
+import type { PaymentEnvironment, PaymentProvider, ProviderKey } from './contracts/provider';
 import { BasePaymentProvider } from './base-provider';
-import { ProviderNotImplementedError } from './errors';
+import { createRegistryLookup } from './registry-lookup';
 import { RAZORPAY_MANIFEST } from './adapters/razorpay/manifest';
 import { RAZORPAY_CREDENTIALS } from './adapters/razorpay/credentials';
 import { RazorpayProvider } from './adapters/razorpay/provider';
@@ -75,32 +75,13 @@ const ADAPTERS = registrySchema.parse([
   { manifest: STRIPE_MANIFEST, credentials: STRIPE_CREDENTIALS, providerClass: StripeProvider },
 ]);
 
-export function isProviderKey(value: string): value is ProviderKey {
-  return ADAPTERS.some((e) => e.manifest.key === value);
-}
+const lookup = createRegistryLookup(ADAPTERS);
 
-export function listManifests(audience?: PaymentFlow): ProviderManifest[] {
-  return ADAPTERS.map((e) => e.manifest).filter((m) => !audience || m.audiences.includes(audience));
-}
+export const isProviderKey: (value: string) => value is ProviderKey = lookup.isProviderKey;
+export const listManifests = lookup.listManifests;
+export const getManifest = (key: ProviderKey): ProviderManifest => lookup.get(key).manifest;
+export const getCredentials = (key: ProviderKey): CredentialModule => lookup.get(key).credentials;
 
-export function getManifest(key: ProviderKey): ProviderManifest {
-  const entry = ADAPTERS.find((e) => e.manifest.key === key);
-  if (!entry) throw new ProviderNotImplementedError(key);
-  return entry.manifest;
-}
-
-export function getCredentials(key: ProviderKey): CredentialModule {
-  const entry = ADAPTERS.find((e) => e.manifest.key === key);
-  if (!entry) throw new ProviderNotImplementedError(key);
-  return entry.credentials;
-}
-
-export function createProvider(
-  key: ProviderKey,
-  credentials: unknown,
-  environment: PaymentEnvironment,
-): PaymentProvider {
-  const entry = ADAPTERS.find((e) => e.manifest.key === key);
-  if (!entry) throw new ProviderNotImplementedError(key);
-  return new entry.providerClass(credentials, environment);
+export function createProvider(key: ProviderKey, credentials: unknown, environment: PaymentEnvironment): PaymentProvider {
+  return new (lookup.get(key).providerClass)(credentials, environment);
 }

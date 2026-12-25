@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { CopyButton } from '@/components/project/payments/copy-button';
+import { CopyButton } from '@/components/common/payments/copy-button';
 import { getClientAdapter } from '@/lib/common/payments/core/registry.client';
 import type { ValidationReport } from '@/lib/common/payments/core/connection-checks';
 import type { z } from 'zod';

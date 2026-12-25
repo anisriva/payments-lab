@@ -1,13 +1,14 @@
 import { z } from 'zod';
 
 const paymentsEnvSchema = z.object({
-  DATABASE_URL: z.url(),
   APP_BASE_URL: z.url(),
   PAYMENT_ENVIRONMENT: z.enum(['test', 'live']),
   CREDENTIALS_ENCRYPTION_KEY: z.string().min(1),
-  RAZORPAY_KEY_ID: z.string().startsWith('rzp_'),
-  RAZORPAY_KEY_SECRET: z.string().min(1),
-  RAZORPAY_WEBHOOK_SECRET: z.string().min(16),
+  // Platform provider accounts: plain optional strings. Each provider's credentials schema checks the
+  // format, so a bad value disables that provider only, not every payment page.
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
   DODO_API_KEY: z.string().optional(),
   DODO_WEBHOOK_SECRET: z.string().optional(),
 });

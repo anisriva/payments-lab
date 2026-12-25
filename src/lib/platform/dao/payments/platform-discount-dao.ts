@@ -1,10 +1,9 @@
 import { PrismaTransaction } from '@/lib/common/dao';
 import { DatabaseException } from '@/lib/common/exceptions';
+import type { DiscountStore } from '@/lib/common/dao/payments/stores';
 import type { PrismaClient, PlatformDiscount, Prisma } from '@/generated/prisma';
 
-export type PlatformDiscountWithPrices = Prisma.PlatformDiscountGetPayload<{
-  include: { prices: true };
-}>;
+export type PlatformDiscountWithPriceIds = PlatformDiscount & { priceIds: string[] };
 
 export type PlatformDiscountCreateInput = {
   code: string;
@@ -22,19 +21,27 @@ export type PlatformDiscountCreateInput = {
   priceIds?: { platformPlanPriceId?: string; platformOfferingPriceId?: string }[];
 };
 
-export class PlatformDiscountDAO {
+const withPriceIds = ({ prices, ...discount }: Prisma.PlatformDiscountGetPayload<{ include: { prices: true } }>): PlatformDiscountWithPriceIds => ({
+  ...discount,
+  priceIds: prices.flatMap((p) => p.platformPlanPriceId ?? p.platformOfferingPriceId ?? []),
+});
+
+export class PlatformDiscountDAO implements DiscountStore {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
-  async findById(id: string): Promise<PlatformDiscountWithPrices | null> {
-    return this.prisma.platformDiscount.findUnique({ where: { id }, include: { prices: true } });
+  async findById(id: string): Promise<PlatformDiscountWithPriceIds | null> {
+    const row = await this.prisma.platformDiscount.findUnique({ where: { id }, include: { prices: true } });
+    return row && withPriceIds(row);
   }
 
-  async findByCode(code: string): Promise<PlatformDiscountWithPrices | null> {
-    return this.prisma.platformDiscount.findUnique({ where: { code }, include: { prices: true } });
+  async findByCode(code: string): Promise<PlatformDiscountWithPriceIds | null> {
+    const row = await this.prisma.platformDiscount.findUnique({ where: { code }, include: { prices: true } });
+    return row && withPriceIds(row);
   }
 
-  async list(): Promise<PlatformDiscountWithPrices[]> {
-    return this.prisma.platformDiscount.findMany({ include: { prices: true }, orderBy: { createdAt: 'desc' } });
+  async list(): Promise<PlatformDiscountWithPriceIds[]> {
+    const rows = await this.prisma.platformDiscount.findMany({ include: { prices: true }, orderBy: { createdAt: 'desc' } });
+    return rows.map(withPriceIds);
   }
 
   async create(data: PlatformDiscountCreateInput): Promise<PlatformDiscount> {
@@ -67,19 +74,13 @@ export class PlatformDiscountDAO {
     }
   }
 
-  async countRedemptions(discountId: string): Promise<number> {
-    const [orders, subs] = await Promise.all([
-      this.prisma.platformOrder.count({ where: { discountId } }),
-      this.prisma.platformSubscription.count({ where: { discountId } }),
+  /** A code is redeemed when money arrived with it: abandoned and failed checkouts don't count. */
+  async countRedemptions(discountId: string, platformUserId?: string): Promise<number> {
+    const where = { discountId, platformUserId, payments: { some: {} } };
+    const [orders, subscriptions] = await Promise.all([
+      this.prisma.platformOrder.count({ where }),
+      this.prisma.platformSubscription.count({ where }),
     ]);
-    return orders + subs;
-  }
-
-  async countRedemptionsForUser(discountId: string, platformUserId: string): Promise<number> {
-    const [orders, subs] = await Promise.all([
-      this.prisma.platformOrder.count({ where: { discountId, platformUserId } }),
-      this.prisma.platformSubscription.count({ where: { discountId, platformUserId } }),
-    ]);
-    return orders + subs;
+    return orders + subscriptions;
   }
 }

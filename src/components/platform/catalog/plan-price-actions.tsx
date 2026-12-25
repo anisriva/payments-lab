@@ -58,7 +58,7 @@ export function PlanPriceActions({ id, displayName, providerKeys = [] }: { id: s
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete plan price?</AlertDialogTitle>
-            <AlertDialogDescription><span className="block">This removes it from Payments Lab. Any plan already created in the payment provider stays there unused — providers don&apos;t allow deleting plans.{providerKeys.filter((k) => {
+            <AlertDialogDescription><span className="block">This removes it here. Any plan already created in the payment provider stays there unused — providers don&apos;t allow deleting plans.{providerKeys.filter((k) => {
                   const m = isProviderKey(k) ? getClientAdapter(k).manifest : null;
                   return m && !supports(m, 'subscription_plan.disable');
                 }).map((k) => {

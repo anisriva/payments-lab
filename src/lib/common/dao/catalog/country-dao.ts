@@ -1,7 +1,7 @@
 import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
-import type { PrismaClient, Country, Market, Prisma } from '@/generated/prisma';
+import type { PrismaClient, Country, Market, MarketKey, Prisma } from '@/generated/prisma';
 
 export class CountryDAO {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
@@ -35,6 +35,10 @@ export class CountryDAO {
       select: { key: true, name: true, defaultCurrencyCode: true },
       orderBy: { key: 'asc' },
     });
+  }
+
+  async findActiveMarket(where: { key: MarketKey } | { defaultCurrencyCode: string }): Promise<Market | null> {
+    return this.prisma.market.findFirst({ where: { ...where, isActive: true } });
   }
 
   /** A project's/payer's market = its country's CountryMarketMap. */

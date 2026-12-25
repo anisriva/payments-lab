@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useDiscounts } from '@/hooks/common/payments/use-discounts';
 import { formatMoney } from '@/lib/common/helpers/money';
+import { discountFields, refineDiscount } from '@/schemas/common/payments/discount.schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,33 +30,17 @@ export type DiscountRowUI = {
   isActive: boolean;
 };
 
-export type DiscountFormValues = {
-  code: string;
-  name: string;
-  type: 'percentage' | 'fixed_amount';
-  value: number;
-  currencyCode?: string;
-  duration: 'once' | 'repeating' | 'forever';
-  durationCycles?: number;
-  maxRedemptions?: number;
-  maxRedemptionsPerCustomer?: number;
-  startsAt?: string;
-  endsAt?: string;
-};
-
+/** The API's own rules, with dates as the browser's date input gives them. */
 const formSchema = z.object({
-  code: z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/, 'letters, numbers, dashes and underscores only'),
-  name: z.string().trim().min(1).max(150),
-  type: z.enum(['percentage', 'fixed_amount']),
+  ...discountFields,
   value: z.number({ error: 'Required' }).int().min(1),
   currencyCode: z.string().optional(),
-  duration: z.enum(['once', 'repeating', 'forever']),
-  durationCycles: z.number().int().min(1).optional(),
-  maxRedemptions: z.number().int().min(1).optional(),
-  maxRedemptionsPerCustomer: z.number().int().min(1).optional(),
   startsAt: z.string().optional(),
   endsAt: z.string().optional(),
-});
+}).superRefine(refineDiscount);
+type FormValues = z.infer<typeof formSchema>;
+
+export type DiscountInput = Omit<FormValues, 'startsAt' | 'endsAt'> & { startsAt?: Date; endsAt?: Date; priceIds: string[] };
 
 function describe(d: DiscountRowUI): string {
   const amount = d.type === 'percentage' ? `${d.value}%` : formatMoney(d.value, d.currencyCode ?? '');
@@ -62,42 +48,38 @@ function describe(d: DiscountRowUI): string {
   return amount + dur;
 }
 
-export function DiscountsManager({
-  title = 'Discounts',
-  description = 'Codes buyers can apply at checkout.',
-  discounts,
-  pending,
-  onCreate,
-  onToggle,
-  priceOptions = [],
-  createError,
-}: {
-  title?: string;
-  description?: string;
+/** List, create and switch discount codes. The audience wrapper says where they live and how prices are named. */
+export function DiscountsManager<TCreate>({ url, description, discounts, priceOptions, toInput }: {
+  url: string;
+  description: string;
   discounts: DiscountRowUI[];
-  pending: boolean;
-  createError?: string | null;
-  onCreate: (values: DiscountFormValues & { priceIds: string[] }) => Promise<void> | void;
-  onToggle: (id: string, isActive: boolean) => void;
-  priceOptions?: { id: string; label: string }[];
+  priceOptions: { id: string; label: string }[];
+  toInput: (values: DiscountInput) => TCreate;
 }) {
+  const { create, setActive, isPending } = useDiscounts<TCreate>(url);
   const [open, setOpen] = useState(false);
   const [selectedPrices, setSelectedPrices] = useState<string[]>([]);
-  const form = useForm<DiscountFormValues>({
+  const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: { code: '', name: '', type: 'percentage', value: undefined, currencyCode: '', duration: 'once' },
   });
   const type = form.watch('type');
   const duration = form.watch('duration');
 
-  async function submit(values: DiscountFormValues) {
-    await onCreate({
+  async function submit(values: FormValues) {
+    const input = toInput({
       ...values,
-      currencyCode: values.currencyCode?.trim().toUpperCase() || undefined,
-      startsAt: values.startsAt || undefined,
-      endsAt: values.endsAt || undefined,
+      currencyCode: values.type === 'fixed_amount' ? values.currencyCode?.trim().toUpperCase() : undefined,
+      durationCycles: values.duration === 'repeating' ? values.durationCycles : undefined,
+      startsAt: values.startsAt ? new Date(values.startsAt) : undefined,
+      endsAt: values.endsAt ? new Date(values.endsAt) : undefined,
       priceIds: selectedPrices,
     });
+    try {
+      await create.mutateAsync(input);
+    } catch {
+      return; // stays open, with the server's message in the form
+    }
     setOpen(false);
     form.reset();
     setSelectedPrices([]);
@@ -107,7 +89,7 @@ export function DiscountsManager({
     <Card>
       <CardHeader className="flex-row items-center justify-between">
         <div>
-          <CardTitle>{title}</CardTitle>
+          <CardTitle>Discounts</CardTitle>
           <CardDescription>{description}</CardDescription>
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -204,8 +186,8 @@ export function DiscountsManager({
                     </div>
                   </FormItem>
                 )}
-                {createError && <p className="text-sm text-destructive">{createError}</p>}
-                <Button type="submit" disabled={pending}>Create</Button>
+                {create.error && <p className="text-sm text-destructive">{create.error.message}</p>}
+                <Button type="submit" disabled={isPending}>Create</Button>
               </form>
             </Form>
           </DialogContent>
@@ -232,7 +214,7 @@ export function DiscountsManager({
                   <TableCell>{d.endsAt ? new Date(d.endsAt).toLocaleDateString() : '—'}</TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Switch checked={d.isActive} disabled={pending} onCheckedChange={(v) => onToggle(d.id, v === true)} />
+                      <Switch checked={d.isActive} disabled={isPending} onCheckedChange={(v) => setActive.mutate({ id: d.id, isActive: v === true })} />
                       {!d.isActive && <Badge variant="secondary">off</Badge>}
                     </div>
                   </TableCell>

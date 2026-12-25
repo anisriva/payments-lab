@@ -3,6 +3,9 @@ import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, ProjectProviderEvent, PaymentProvider, Prisma } from '@/generated/prisma';
 import type { ProviderEventCreateInput, ProviderEventListOptions } from '@/lib/common/dao/payments/types';
+import type { EventKey, EventStore } from '@/lib/common/dao/payments/stores';
+
+type ProjectEventKey = EventKey & { connectionId: string };
 
 const providerEventListSelect = {
   id: true,
@@ -20,18 +23,14 @@ export type ProjectProviderEventListItem = Prisma.ProjectProviderEventGetPayload
   select: typeof providerEventListSelect;
 }>;
 
-export class ProjectProviderEventDAO {
+export class ProjectProviderEventDAO implements EventStore {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<ProjectProviderEvent | null> {
     return this.prisma.projectProviderEvent.findUnique({ where: { id } });
   }
 
-  async findByProviderEventId(
-    provider: PaymentProvider,
-    connectionId: string,
-    providerEventId: string,
-  ): Promise<ProjectProviderEvent | null> {
+  async findByKey({ provider, connectionId, providerEventId }: ProjectEventKey): Promise<ProjectProviderEvent | null> {
     return this.prisma.projectProviderEvent.findUnique({
       where: { provider_connectionId_providerEventId: { provider, connectionId, providerEventId } },
     });
@@ -90,13 +89,13 @@ export class ProjectProviderEventDAO {
     >(this.prisma.projectProviderEvent, { where, orderBy, pagination, select: providerEventListSelect });
   }
 
-  /** Raw bodies of one event type (e.g. for finding a charge total inside a stored payload). */
-  async rawBodiesForType(provider: PaymentProvider, eventType: string, connectionId: string): Promise<{ rawBody: string }[]> {
+  /** Stored events that mention a provider payment id, newest first. */
+  async listMentioning(provider: PaymentProvider, paymentRef: string): Promise<Pick<ProjectProviderEvent, 'rawBody' | 'headers'>[]> {
     return this.prisma.projectProviderEvent.findMany({
-      where: { provider, eventType, connectionId },
-      select: { rawBody: true },
+      where: { provider, rawBody: { contains: paymentRef } },
+      select: { rawBody: true, headers: true },
       orderBy: { receivedAt: 'desc' },
-      take: 200,
+      take: 20,
     });
   }
 }

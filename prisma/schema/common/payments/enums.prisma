@@ -1,0 +1,49 @@
+// Shared by both audiences.
+
+enum PaymentProvider {
+  razorpay
+  dodo
+  stripe
+  paypal
+}
+
+enum PaymentEnvironment {
+  test
+  live
+}
+
+// Shared order status set (both audiences)
+enum PaymentStatus {
+  pending
+  paid
+  failed
+  refunded
+}
+
+// Shared subscription status set (both audiences). Razorpay `halted` → `past_due`.
+enum SubscriptionStatus {
+  incomplete
+  trialing
+  active
+  past_due
+  canceled
+  completed
+}
+
+enum PaymentKind {
+  order
+  subscription_initial
+  subscription_renewal
+  refund
+}
+
+enum DiscountType {
+  percentage
+  fixed_amount
+}
+
+enum DiscountDuration {
+  once
+  repeating
+  forever
+}

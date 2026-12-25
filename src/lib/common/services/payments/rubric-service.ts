@@ -12,7 +12,7 @@ import { ProviderRulesService } from '@/lib/common/services/payments/provider-ru
 import { CountryService } from '@/lib/common/services/catalog/country-service';
 import { PLATFORM_RECEIVER_COUNTRY } from '@/lib/common/services/payments/payment-constants';
 import { getPaymentEnvironment } from '@/config/payments/env';
-import { getPlatformCredentials } from '@/config/payments/platform-credentials';
+import { isPlatformProviderAvailable } from './payment-config';
 
 export interface SimulateInput {
   flow: PaymentFlow;
@@ -44,15 +44,6 @@ export interface ProjectMapRow {
   eligible: { provider: ProviderKey; label: string; supportsSubscriptions: boolean }[];
 }
 
-function platformAvailable(provider: ProviderKey): boolean {
-  try {
-    getPlatformCredentials(provider);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export class RubricService {
   private providerRulesService: ProviderRulesService;
   private countryService: CountryService;
@@ -65,7 +56,7 @@ export class RubricService {
   private candidates(flow: PaymentFlow): Promise<ProviderCandidate[]> {
     // Rubric is generic — project availability (a creator's connection) can't be known here
     return this.providerRulesService.getCandidates(flow, (p) =>
-      flow === 'platform' ? platformAvailable(p) : true,
+      flow === 'platform' ? isPlatformProviderAvailable(p) : true,
     );
   }
 
@@ -133,10 +124,7 @@ export class RubricService {
           .map((t) => ({
             provider: t.provider,
             label: t.label,
-            supportsSubscriptions:
-              candidates.find((p) => p.manifest.key === t.provider)
-                ? supports(candidates.find((p) => p.manifest.key === t.provider)!.manifest, 'subscription.create')
-                : false,
+            supportsSubscriptions: candidates.some((c) => c.manifest.key === t.provider && supports(c.manifest, 'subscription.create')),
           })),
       };
     });

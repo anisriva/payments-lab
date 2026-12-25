@@ -3,6 +3,7 @@ import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, PlatformProviderEvent, PaymentProvider, Prisma } from '@/generated/prisma';
 import type { ProviderEventCreateInput, ProviderEventListOptions } from '@/lib/common/dao/payments/types';
+import type { EventKey, EventStore } from '@/lib/common/dao/payments/stores';
 
 const providerEventListSelect = {
   id: true,
@@ -19,14 +20,14 @@ export type PlatformProviderEventListItem = Prisma.PlatformProviderEventGetPaylo
   select: typeof providerEventListSelect;
 }>;
 
-export class PlatformProviderEventDAO {
+export class PlatformProviderEventDAO implements EventStore {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<PlatformProviderEvent | null> {
     return this.prisma.platformProviderEvent.findUnique({ where: { id } });
   }
 
-  async findByProviderEventId(provider: PaymentProvider, providerEventId: string): Promise<PlatformProviderEvent | null> {
+  async findByKey({ provider, providerEventId }: EventKey): Promise<PlatformProviderEvent | null> {
     return this.prisma.platformProviderEvent.findUnique({
       where: { provider_providerEventId: { provider, providerEventId } },
     });
@@ -42,9 +43,8 @@ export class PlatformProviderEventDAO {
 
   async create(data: ProviderEventCreateInput): Promise<PlatformProviderEvent> {
     try {
-      const { connectionId, ...rest } = data;
-      void connectionId;
-      return await this.prisma.platformProviderEvent.create({ data: rest });
+      const { provider, providerEventId, eventType, headers, rawBody } = data;
+      return await this.prisma.platformProviderEvent.create({ data: { provider, providerEventId, eventType, headers, rawBody } });
     } catch (error) {
       throw new DatabaseException(error, 'provider event');
     }
@@ -85,13 +85,13 @@ export class PlatformProviderEventDAO {
     >(this.prisma.platformProviderEvent, { where, orderBy, pagination, select: providerEventListSelect });
   }
 
-  /** Raw bodies of one event type (e.g. for finding a charge total inside a stored payload). */
-  async rawBodiesForType(provider: PaymentProvider, eventType: string): Promise<{ rawBody: string }[]> {
+  /** Stored events that mention a provider payment id, newest first. */
+  async listMentioning(provider: PaymentProvider, paymentRef: string): Promise<Pick<PlatformProviderEvent, 'rawBody' | 'headers'>[]> {
     return this.prisma.platformProviderEvent.findMany({
-      where: { provider, eventType },
-      select: { rawBody: true },
+      where: { provider, rawBody: { contains: paymentRef } },
+      select: { rawBody: true, headers: true },
       orderBy: { receivedAt: 'desc' },
-      take: 200,
+      take: 20,
     });
   }
 }

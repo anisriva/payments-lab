@@ -6,10 +6,11 @@ import { prisma } from '@/lib/common/connectors/prisma';
 import { ProjectService } from '@/lib/platform/services/projects/project-service';
 import { CountryService } from '@/lib/common/services/catalog/country-service';
 import { ProjectPaymentConnectionService } from '@/lib/project/services/payments/project-payment-connection-service';
+import { ProjectOfferingService } from '@/lib/project/services/payments/project-offering-service';
 import { ProjectPaymentService } from '@/lib/project/services/payments/project-payment-service';
 import { getManifest, listManifests } from '@/lib/common/payments/core/registry.server';
 import { supports } from '@/lib/common/payments/core/contracts/features';
-import { countryAllowed, coveredValues } from '@/lib/common/payments/core/coverage';
+import { allows, coveredValues } from '@/lib/common/payments/core/coverage';
 import { parsePositivePage } from '@/lib/common/helpers/url-parsers';
 import { formatMoney } from '@/lib/common/helpers/money';
 import { buttonVariants } from '@/components/ui/button';
@@ -30,12 +31,12 @@ import { isProviderKey } from '@/lib/common/payments/core/registry.server';
 import { CreateOfferingForm } from '@/components/platform/projects/create-offering-form';
 import { RevalidateButton, DisconnectDialogButton } from '@/components/platform/projects/connection-actions';
 import { ValidationChecklist } from '@/components/common/payments/validation-checklist';
-import { CopyButton } from '@/components/project/payments/copy-button';
+import { CopyButton } from '@/components/common/payments/copy-button';
 import { BuyerEmailInput } from '@/components/project/payments/buyer-email-input';
 import { OfferingCard } from '@/components/project/payments/offering-card';
 import { DiscountsCard } from '@/components/project/payments/discounts-card';
-import { RefreshProjectOrderButton, RefreshProjectSubscriptionButton, CancelProjectSubscriptionButton } from '@/components/project/payments/row-buttons';
-import { getAppBaseUrl } from '@/lib/common/services/payments/payment-config';
+import { CancelSubscriptionButton, RefreshRecordButton } from '@/components/common/payments/payment-record-actions';
+import { webhookUrlFor } from '@/lib/common/services/payments/payment-paths';
 import { cn } from '@/lib/utils';
 
 const VIEWS = ['setup', 'storefront', 'activity'] as const;
@@ -55,6 +56,7 @@ export default async function ByopGatewayPage({
   const projectService = new ProjectService(prisma);
   const connectionService = new ProjectPaymentConnectionService(prisma);
   const paymentService = new ProjectPaymentService(prisma);
+  const offeringService = new ProjectOfferingService(prisma);
 
   const countryService = new CountryService(prisma);
   const PROVIDER_LABELS: Record<string, string> = { dodo: 'Dodo Payments', stripe: 'Stripe', paypal: 'PayPal' };
@@ -81,10 +83,11 @@ export default async function ByopGatewayPage({
   const opage = parsePositivePage(query.opage);
   const spage = parsePositivePage(query.spage);
 
+  const paymentsUrl = `/api/project/${projectId}/payments`;
   const href = (v: string) => `/byop/projects/${projectId}/${gateway}/${v}?buyer=${encodeURIComponent(buyer)}`;
-  const webhookUrl = `${getAppBaseUrl()}/api/webhooks/project/${projectId}/${gateway}`;
+  const webhookUrl = webhookUrlFor({ kind: 'project', projectId }, gateway);
 
-  const supported = caps.manifest ? countryAllowed(coveredValues(caps.manifest).receivers, project.countryCode) : false;
+  const supported = caps.manifest ? allows(coveredValues(caps.manifest).receivers, project.countryCode) : false;
   type OfferingRow = ProjectOffering & { prices?: import('@/generated/prisma').ProjectOfferingPrice[]; providerRefs?: { scope: string; provider: string; providerRef: string }[] };
   const [offerings, orders, subscriptions]: [
     PaginationResult<OfferingRow>,
@@ -92,7 +95,7 @@ export default async function ByopGatewayPage({
     Awaited<ReturnType<typeof paymentService.listSubscriptions>>,
   ] = supported && caps.implemented
     ? await Promise.all([
-        view === 'setup' ? paymentService.listOfferingsForSetup(projectId) : paymentService.listActiveOfferings(projectId),
+        view === 'setup' ? offeringService.listOfferingsForSetup(projectId) : offeringService.listActiveOfferings(projectId),
         paymentService.listOrders({ projectId, provider: gateway, pagination: { page: opage, limit: 10 } }),
         paymentService.listSubscriptions({ projectId, provider: gateway, buyerEmail: view === 'storefront' ? buyer : undefined, pagination: { page: spage, limit: 10 } }),
       ])
@@ -267,7 +270,7 @@ export default async function ByopGatewayPage({
                         )}
                       </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
-                      <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell><CancelSubscriptionButton recordUrl={`${paymentsUrl}/subscriptions/${s.id}`} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -292,7 +295,7 @@ export default async function ByopGatewayPage({
                       <TableCell><StatusBadge status={o.status} /><RefundedNote payments={o.payments} status={o.status} /></TableCell>
                       <TableCell><RefCell value={o.providerOrderId} /></TableCell>
                       <TableCell>{o.createdAt.toLocaleString()}</TableCell>
-                      <TableCell><RefreshProjectOrderButton projectId={projectId} id={o.id} /></TableCell>
+                      <TableCell><RefreshRecordButton recordUrl={`${paymentsUrl}/orders/${o.id}`} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -318,7 +321,7 @@ export default async function ByopGatewayPage({
                       </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                       <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                      <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell className="flex gap-1"><RefreshRecordButton recordUrl={`${paymentsUrl}/subscriptions/${s.id}`} /><CancelSubscriptionButton recordUrl={`${paymentsUrl}/subscriptions/${s.id}`} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

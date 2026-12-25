@@ -1,8 +1,9 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { prisma } from '@/lib/common/connectors/prisma';
+import { PlatformCatalogService } from '@/lib/platform/services/payments/platform-catalog-service';
 import { PlatformPaymentService } from '@/lib/platform/services/payments/platform-payment-service';
-import { getManifest, listManifests } from '@/lib/common/payments/core/registry.server';
+import { getManifest, isProviderKey, listManifests } from '@/lib/common/payments/core/registry.server';
 import { supports } from '@/lib/common/payments/core/contracts/features';
 import { providerKeySchema } from '@/lib/common/payments/core/contracts/manifest';
 import { CountryService } from '@/lib/common/services/catalog/country-service';
@@ -21,19 +22,12 @@ import { RefCell } from '@/components/common/payments/ref-cell';
 import { PayingProjectSelect } from '@/components/platform/payments/paying-project-select';
 import { PayerCountrySelect } from '@/components/platform/payments/payer-country-select';
 import { SubscribeButton } from '@/components/platform/payments/subscribe-button';
-import { FixedCreditsCard } from '@/components/platform/payments/fixed-credits-card';
-import { CustomCreditsForm } from '@/components/platform/payments/custom-credits-form';
-import { RefreshPurchaseButton, RefreshSubscriptionButton, CancelSubscriptionButton, RefundButton } from '@/components/platform/payments/row-buttons';
+import { CustomCreditsForm, FixedCreditsCard } from '@/components/platform/payments/credits-cards';
+import { CancelSubscriptionButton, RefreshRecordButton } from '@/components/common/payments/payment-record-actions';
+import type { ProviderKey } from '@/lib/common/payments/core/contracts/provider';
 import { cn } from '@/lib/utils';
+import { PLATFORM_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const PLATFORM_TABS = [
-  { href: '/platform/checkout/auto', label: 'Checkout' },
-  { href: '/platform/plans', label: 'Plans & credits' },
-  { href: '/platform/providers', label: 'Providers' },
-  { href: '/platform/rubric', label: 'Rubric' },
-  { href: '/platform/events', label: 'Events' },
-  { href: '/platform/discounts', label: 'Discounts' },
-];
 
 export default async function PlatformGatewayPage({
   params,
@@ -78,14 +72,16 @@ export default async function PlatformGatewayPage({
     return `/platform/checkout/${gateway}?${q.toString()}`;
   };
 
+  const recordProvider = isProviderKey(gateway) ? gateway : undefined;
   const service = new PlatformPaymentService(prisma);
+  const catalog = new PlatformCatalogService(prisma);
   const preview = gateway === 'auto' ? await service.getSelectionPreview(payer) : null;
   const [planPrices, creditRate, purchases, subscriptions, payments] = await Promise.all([
-    service.listPlanPricesForPayer(payer),
-    service.getCreditRateForPayer(payer),
-    service.listCreditPurchases({ provider: gateway === 'auto' ? undefined : (gateway as 'razorpay' | 'dodo'), projectId: payingProjectId, pagination: { page: ppage, limit: 10 } }),
-    service.listSubscriptions({ provider: gateway === 'auto' ? undefined : (gateway as 'razorpay' | 'dodo'), projectId: payingProjectId, pagination: { page: spage, limit: 10 } }),
-    service.listPayments({ provider: gateway === 'auto' ? undefined : (gateway as 'razorpay' | 'dodo'), projectId: payingProjectId, pagination: { page: paypage, limit: 10 } }),
+    catalog.listPlanPricesForPayer(payer),
+    catalog.getCreditRateForPayer(payer),
+    service.listCreditPurchases({ provider: recordProvider, projectId: payingProjectId, pagination: { page: ppage, limit: 10 } }),
+    service.listSubscriptions({ provider: recordProvider, projectId: payingProjectId, pagination: { page: spage, limit: 10 } }),
+    service.listPayments({ provider: recordProvider, projectId: payingProjectId, pagination: { page: paypage, limit: 10 } }),
   ]);
 
   return (
@@ -157,10 +153,8 @@ export default async function PlatformGatewayPage({
                 <div key={p.id} className="flex items-center justify-between">
                   <span>{p.plan.name}</span>
                   <span className="flex items-center gap-3">
-                    <span className="text-muted-foreground">{formatMoney(p.unitAmount, p.currencyCode)}/month</span>
-                    {payingProjectId && <SubscribeButton gateway={gateway} payer={payer} projectId={payingProjectId} planPriceId={p.id}
-                            hasActivePlan={!!activePlanSub}
-                            activePlanName={activePlanSub?.platformPlanPrice?.plan.name} />}
+                    <span className="text-muted-foreground">{formatMoney(p.unitAmount, p.currencyCode)} / {p.billingMode}</span>
+                    {payingProjectId && <SubscribeButton gateway={gateway} payer={payer} projectId={payingProjectId} planPriceId={p.id} activePlanName={activePlanSub ? activePlanSub.platformPlanPrice?.plan.name ?? 'a plan' : undefined} />}
                   </span>
                 </div>
               ))}
@@ -209,7 +203,7 @@ export default async function PlatformGatewayPage({
                           <TableCell><StatusBadge status={p.status} /><RefundedNote payments={p.payments} status={p.status} /></TableCell>
                           <TableCell><RefCell value={p.providerOrderId} /></TableCell>
                           <TableCell>{p.createdAt.toLocaleString()}</TableCell>
-                          <TableCell><RefreshPurchaseButton id={p.id} /></TableCell>
+                          <TableCell><RefreshRecordButton recordUrl={`/api/platform/payments/credit-purchases/${p.id}`} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -231,7 +225,7 @@ export default async function PlatformGatewayPage({
                           </TableCell>
                           <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                           <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                          <TableCell className="flex gap-1"><RefreshSubscriptionButton id={s.id} /><CancelSubscriptionButton id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                          <TableCell className="flex gap-1"><RefreshRecordButton recordUrl={`/api/platform/payments/subscriptions/${s.id}`} /><CancelSubscriptionButton recordUrl={`/api/platform/payments/subscriptions/${s.id}`} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -249,11 +243,7 @@ export default async function PlatformGatewayPage({
                           <TableCell>{formatMoney(p.amount, p.currencyCode)}</TableCell>
                           <TableCell><RefCell value={p.providerPaymentId} /></TableCell>
                           <TableCell>{p.createdAt.toLocaleString()}</TableCell>
-                          <TableCell>{supports(getManifest(p.provider), 'refund.create')
-                            ? <RefundButton id={p.id} />
-                            : <Tooltip><TooltipTrigger render={<span className="text-xs text-muted-foreground cursor-help underline decoration-dotted">refund unsupported</span>} />
-                              <TooltipContent>{getManifest(p.provider).brand.name} has no refund API — refund from the {getManifest(p.provider).brand.name} dashboard</TooltipContent></Tooltip>}
-                          </TableCell>
+                          <TableCell><RefundHint provider={p.provider} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -265,5 +255,17 @@ export default async function PlatformGatewayPage({
         </>
       )}
     </div>
+  );
+}
+
+/** Refunds are issued at the provider; its manifest says where. */
+function RefundHint({ provider }: { provider: ProviderKey }) {
+  const refund = getManifest(provider).features['refund.create'];
+  if (refund.supported || !refund.manual) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="text-xs text-muted-foreground cursor-help underline decoration-dotted">how to refund</span>} />
+      <TooltipContent>{refund.manual.steps[0]}</TooltipContent>
+    </Tooltip>
   );
 }

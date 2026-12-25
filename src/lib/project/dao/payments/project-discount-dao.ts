@@ -1,10 +1,9 @@
 import { PrismaTransaction } from '@/lib/common/dao';
 import { DatabaseException } from '@/lib/common/exceptions';
+import type { DiscountStore } from '@/lib/common/dao/payments/stores';
 import type { PrismaClient, ProjectDiscount, Prisma } from '@/generated/prisma';
 
-export type ProjectDiscountWithPrices = Prisma.ProjectDiscountGetPayload<{
-  include: { prices: true };
-}>;
+export type ProjectDiscountWithPriceIds = ProjectDiscount & { priceIds: string[] };
 
 export type ProjectDiscountCreateInput = {
   projectId: string;
@@ -23,26 +22,27 @@ export type ProjectDiscountCreateInput = {
   projectOfferingPriceIds?: string[];
 };
 
-export class ProjectDiscountDAO {
+const withPriceIds = ({ prices, ...discount }: Prisma.ProjectDiscountGetPayload<{ include: { prices: true } }>): ProjectDiscountWithPriceIds => ({
+  ...discount,
+  priceIds: prices.map((p) => p.projectOfferingPriceId),
+});
+
+export class ProjectDiscountDAO implements DiscountStore {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
-  async findById(id: string): Promise<ProjectDiscountWithPrices | null> {
-    return this.prisma.projectDiscount.findUnique({ where: { id }, include: { prices: true } });
+  async findById(id: string): Promise<ProjectDiscountWithPriceIds | null> {
+    const row = await this.prisma.projectDiscount.findUnique({ where: { id }, include: { prices: true } });
+    return row && withPriceIds(row);
   }
 
-  async findByCode(projectId: string, code: string): Promise<ProjectDiscountWithPrices | null> {
-    return this.prisma.projectDiscount.findUnique({
-      where: { projectId_code: { projectId, code } },
-      include: { prices: true },
-    });
+  async findByCode(projectId: string, code: string): Promise<ProjectDiscountWithPriceIds | null> {
+    const row = await this.prisma.projectDiscount.findUnique({ where: { projectId_code: { projectId, code } }, include: { prices: true } });
+    return row && withPriceIds(row);
   }
 
-  async listByProject(projectId: string): Promise<ProjectDiscountWithPrices[]> {
-    return this.prisma.projectDiscount.findMany({
-      where: { projectId },
-      include: { prices: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  async listByProject(projectId: string): Promise<ProjectDiscountWithPriceIds[]> {
+    const rows = await this.prisma.projectDiscount.findMany({ where: { projectId }, include: { prices: true }, orderBy: { createdAt: 'desc' } });
+    return rows.map(withPriceIds);
   }
 
   async create(data: ProjectDiscountCreateInput): Promise<ProjectDiscount> {
@@ -75,19 +75,13 @@ export class ProjectDiscountDAO {
     }
   }
 
-  async countRedemptions(discountId: string): Promise<number> {
-    const [orders, subs] = await Promise.all([
-      this.prisma.projectOrder.count({ where: { discountId } }),
-      this.prisma.projectSubscription.count({ where: { discountId } }),
+  /** A code is redeemed when money arrived with it: abandoned and failed checkouts don't count. */
+  async countRedemptions(discountId: string, projectUserId?: string): Promise<number> {
+    const where = { discountId, projectUserId, payments: { some: {} } };
+    const [orders, subscriptions] = await Promise.all([
+      this.prisma.projectOrder.count({ where }),
+      this.prisma.projectSubscription.count({ where }),
     ]);
-    return orders + subs;
-  }
-
-  async countRedemptionsForUser(discountId: string, projectUserId: string): Promise<number> {
-    const [orders, subs] = await Promise.all([
-      this.prisma.projectOrder.count({ where: { discountId, projectUserId } }),
-      this.prisma.projectSubscription.count({ where: { discountId, projectUserId } }),
-    ]);
-    return orders + subs;
+    return orders + subscriptions;
   }
 }

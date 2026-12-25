@@ -6,13 +6,8 @@ import { CountryService } from '@/lib/common/services/catalog/country-service';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { CreateProjectForm } from '@/components/platform/projects/create-project-form';
+import { BYOP_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const BYOP_TABS = [
-  { href: '/byop/projects', label: 'Projects' },
-  { href: '/byop/providers', label: 'Providers' },
-  { href: '/byop/rubric', label: 'Rubric' },
-  { href: '/byop/events', label: 'Events' },
-];
 
 export default async function ByopPage() {
   const [{ data: projects }, countries] = await Promise.all([

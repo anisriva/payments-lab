@@ -2,13 +2,8 @@ export const dynamic = 'force-dynamic';
 import { Suspense } from 'react';
 import { RubricSection } from '@/components/platform/catalog/sections';
 import { Skeleton } from '@/components/ui/skeleton';
+import { BYOP_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const BYOP_TABS = [
-  { href: '/byop/projects', label: 'Projects' },
-  { href: '/byop/providers', label: 'Providers' },
-  { href: '/byop/rubric', label: 'Rubric' },
-  { href: '/byop/events', label: 'Events' },
-];
 
 export default async function ByopRubricPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;

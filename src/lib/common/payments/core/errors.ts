@@ -19,13 +19,16 @@ export class InvalidPaymentSignatureError extends Error {
   }
 }
 
+/** The provider answered with a 4xx. Its message is safe to show; status and code let callers branch. */
 export class PaymentRequestRejectedError extends Error {
-  public readonly provider: string;
-
-  constructor(provider: string, message: string) {
+  constructor(
+    public readonly provider: string,
+    message: string,
+    public readonly statusCode: number,
+    public readonly providerCode?: string,
+  ) {
     super(`${provider} rejected the request: ${message}`);
     this.name = 'PaymentRequestRejectedError';
-    this.provider = provider;
   }
 }
 

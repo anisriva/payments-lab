@@ -4,12 +4,6 @@ export class PaymentConnectionNotFoundError extends Error {
 export class GatewayNotConnectedError extends Error {
   constructor(label: string) { super(`${label} is not connected for this project`); this.name = 'GatewayNotConnectedError'; }
 }
-export class GatewayCredentialsRejectedError extends Error {
-  constructor(label: string) { super(`${label} rejected the provided credentials`); this.name = 'GatewayCredentialsRejectedError'; }
-}
-export class GatewayCountryNotSupportedError extends Error {
-  constructor(label: string, country: string) { super(`${label} does not support receivers in ${country}`); this.name = 'GatewayCountryNotSupportedError'; }
-}
 export class PaymentConnectionDisabledError extends Error {
   constructor(id: string) { super(`Payment connection is disabled: ${id}`); this.name = 'PaymentConnectionDisabledError'; }
 }

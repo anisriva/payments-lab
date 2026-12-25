@@ -2,7 +2,7 @@
 @apiVersion = 2026-11-18.endive
 @rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
 
-# E2 — can a restricted key do everything Folio needs? (IMPL-STRIPE §1.1, Q2)
+# E2 — can a restricted key do everything Folio needs?
 # Setup: STRIPE_RESTRICTED_KEY created with EXACTLY: Checkout Sessions W, Prices W, Products W,
 # Subscriptions W, Invoices R, Webhook Endpoints W — everything else None.
 # Also record the exact resource names you saw in the "Create restricted key" screen for each of these

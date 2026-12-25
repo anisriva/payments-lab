@@ -2,7 +2,8 @@ import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, ProjectSubscription, SubscriptionStatus, Prisma } from '@/generated/prisma';
-import type { ProjectSubscriptionCreateInput, ProjectSubscriptionUpdateInput, ProjectSubscriptionListOptions } from './types';
+import type { ProjectSubscriptionCreateInput, ProjectSubscriptionListOptions } from './types';
+import type { SubscriptionStore, SubscriptionUpdate } from '@/lib/common/dao/payments/stores';
 
 const projectSubscriptionListInclude = {
   projectOfferingPrice: { include: { offering: true } },
@@ -12,7 +13,7 @@ export type ProjectSubscriptionWithOffering = Prisma.ProjectSubscriptionGetPaylo
   include: typeof projectSubscriptionListInclude;
 }>;
 
-export class ProjectSubscriptionDAO {
+export class ProjectSubscriptionDAO implements SubscriptionStore<ProjectSubscription> {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<ProjectSubscription | null> {
@@ -21,13 +22,23 @@ export class ProjectSubscriptionDAO {
     });
   }
 
-  async findByConnectionAndProviderSubscriptionId(connectionId: string, ref: string): Promise<ProjectSubscription | null> {
-    return await this.prisma.projectSubscription.findFirst({
+  async findByProviderRef(ref: string): Promise<ProjectSubscription | null> {
+    return this.prisma.projectSubscription.findUnique({ where: { providerSubscriptionId: ref } });
+  }
+
+  /** Active, or canceled but still inside the period that was paid for. */
+  async grantsAccessTo(projectUserId: string, offeringId: string): Promise<boolean> {
+    const count = await this.prisma.projectSubscription.count({
       where: {
-        connectionId,
-        providerSubscriptionId: ref,
+        projectUserId,
+        projectOfferingPrice: { offeringId },
+        OR: [
+          { status: { in: ['active', 'trialing'] } },
+          { status: 'canceled', currentPeriodEnd: { gt: new Date() } },
+        ],
       },
     });
+    return count > 0;
   }
 
   async create(data: ProjectSubscriptionCreateInput): Promise<ProjectSubscription> {
@@ -40,7 +51,7 @@ export class ProjectSubscriptionDAO {
     }
   }
 
-  async update(id: string, data: ProjectSubscriptionUpdateInput): Promise<ProjectSubscription> {
+  async update(id: string, data: SubscriptionUpdate): Promise<ProjectSubscription> {
     try {
       return await this.prisma.projectSubscription.update({
         where: { id },
@@ -51,7 +62,7 @@ export class ProjectSubscriptionDAO {
     }
   }
 
-  async updateIfStatus(id: string, from: SubscriptionStatus[], data: ProjectSubscriptionUpdateInput): Promise<boolean> {
+  async updateIfStatus(id: string, from: SubscriptionStatus[], data: SubscriptionUpdate): Promise<boolean> {
     try {
       const { count } = await this.prisma.projectSubscription.updateMany({
         where: { id, status: { in: from } },

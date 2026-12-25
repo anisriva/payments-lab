@@ -23,8 +23,6 @@ const ERROR_STATUS_BY_NAME: Record<string, number> = {
   InvalidPaymentSignatureError: 400,
   InvalidCreditAmountError: 400,
   NoPaymentProviderAvailableError: 400,
-  GatewayCredentialsRejectedError: 400,
-  GatewayCountryNotSupportedError: 400,
   InvalidOfferingError: 400,
   OfferingNotPurchasableError: 400,
   AmountBelowMinimumError: 400,
@@ -32,7 +30,6 @@ const ERROR_STATUS_BY_NAME: Record<string, number> = {
   NoCreditRateForCurrencyError: 400,
   InvalidPlanPriceError: 400,
   ActiveSubscriptionExistsError: 409,
-  PlatformSubscriptionExistsError: 409,
   CurrencyNotSupportedError: 400,
   PaymentCapabilityNotSupportedError: 400,
   InvalidCredentialsInputError: 400,
@@ -104,6 +101,7 @@ const ERROR_STATUS_BY_NAME: Record<string, number> = {
   PaymentRequestRejectedError: 422,
 
   // 503 — server-side configuration / unavailable
+  PlatformCredentialsMissingError: 503,
   AiFeatureUnavailableError: 503,
   ModelNotFoundError: 503,
 };

@@ -1,0 +1,48 @@
+// What a creator sells.
+
+enum ProjectOfferingPriceType {
+  fixed
+  custom
+  recurring
+}
+
+// LAB-ONLY stand-in for future module catalogs (Shop, Courses, Appointments).
+// No active offering for an item = the item is free.
+model ProjectOffering {
+  id           String   @id @default(uuid())
+  projectId    String
+  module       String   @db.VarChar(50)
+  moduleItemId String
+  name         String   @db.VarChar(150)
+  description  String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  project       Project                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  prices        ProjectOfferingPrice[]
+
+  @@unique([module, moduleItemId])
+  @@index([projectId])
+  @@map("project_offerings")
+}
+
+model ProjectOfferingPrice {
+  id               String                    @id @default(uuid())
+  offeringId       String
+  marketId         String? // empty = default for every market without its own price
+  priceType        ProjectOfferingPriceType
+  amount           Int // fixed price | minimum for custom | recurring price
+  currencyCode     String                    @db.Char(3)
+  billingMode      BillingMode?
+  providerPlanRefs Json                      @default("{}") // { [connectionId]: providerRef }
+  isActive         Boolean                   @default(true)
+  createdAt        DateTime                  @default(now())
+
+  offering      ProjectOffering       @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  market        Market?               @relation(fields: [marketId], references: [id], onDelete: Restrict)
+  orders        ProjectOrder[]
+  subscriptions ProjectSubscription[]
+
+  @@unique([offeringId, marketId, priceType, billingMode])
+  @@map("project_offering_prices")
+}

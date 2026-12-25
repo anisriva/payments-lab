@@ -1,50 +1,47 @@
-import type { PrismaClient } from '@/generated/prisma';
+import type { PrismaClient, PaymentProvider as DbProvider } from '@/generated/prisma';
 import { PlatformProviderEventDAO } from '@/lib/platform/dao/payments/platform-provider-event-dao';
 import { ProjectProviderEventDAO } from '@/lib/project/dao/payments/project-provider-event-dao';
-import { UniqueConstraintException } from '@/lib/common/exceptions';
-import { getManifest, isProviderKey } from '@/lib/common/payments/core/registry.server';
-import { getPlatformProvider } from './payment-config';
-import { getPaymentEnvironment } from '@/config/payments/env';
-import type { ProviderKey } from '@/lib/common/payments/core/contracts/provider';
-import type { PaymentProvider } from '@/lib/common/payments/core/contracts/provider';
-import type { PaymentProvider as DbProvider } from '@/generated/prisma';
+import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
 import { PlatformPaymentService } from '@/lib/platform/services/payments/platform-payment-service';
 import { ProjectPaymentService } from '@/lib/project/services/payments/project-payment-service';
 import { ProjectPaymentConnectionService } from '@/lib/project/services/payments/project-payment-connection-service';
-import { ProjectDAO } from '@/lib/platform/dao/projects/project-dao';
-import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
 import { PaymentConnectionNotFoundError } from '@/lib/project/services/payments/errors';
-import { ProjectNotFoundError } from '@/lib/platform/services/projects/errors';
-import { ProviderEventNotFoundError, UnsupportedWebhookProviderError } from './errors';
+import { UniqueConstraintException } from '@/lib/common/exceptions';
 import { log } from '@/lib/common/utils';
+import { getManifest, isProviderKey } from '@/lib/common/payments/core/registry.server';
+import type { NormalizedEvent } from '@/lib/common/payments/core/contracts/events';
+import type { PaymentProvider, ProviderKey } from '@/lib/common/payments/core/contracts/provider';
 import type { PaginationInput } from '@/types/common/pagination';
+import { ProviderEventNotFoundError, UnsupportedWebhookProviderError } from './errors';
+import { getPlatformProvider } from './payment-config';
+import type { WebhookTarget } from './payment-paths';
+import type { EventStore, StoredEvent } from '@/lib/common/dao/payments/stores';
 
-export type WebhookTarget = { kind: 'platform' } | { kind: 'project'; projectId: string };
-
-export function webhookUrlFor(target: WebhookTarget, provider: ProviderKey, baseUrl: string): string {
-  const base = baseUrl.replace(/\/$/, '');
-  return target.kind === 'platform'
-    ? `${base}/api/webhooks/platform/${provider}`
-    : `${base}/api/webhooks/project/${target.projectId}/${provider}`;
+/** Where an event belongs: one provider account, its event log, and the service that applies it. */
+interface EventScope {
+  adapter: PaymentProvider;
+  events: EventStore;
+  payments: {
+    applyEvent(event: NormalizedEvent, connectionId?: string): Promise<string>;
+    setChargeRef(providerPaymentId: string, chargeRef: string): Promise<void>;
+  };
+  connectionId?: string;
+  /** A disconnected project keeps its log, but nothing is applied until someone reprocesses it. */
+  isEnabled: boolean;
 }
 
+/** Webhooks for both audiences: verify → store → apply → mark. Reprocessing replays the stored event. */
 export class PaymentWebhookService {
-  private platformEventDAO: PlatformProviderEventDAO;
-  private projectEventDAO: ProjectProviderEventDAO;
-  private platformPaymentService: PlatformPaymentService;
-  private projectPaymentService: ProjectPaymentService;
-  private connectionService: ProjectPaymentConnectionService;
-  private projectDAO: ProjectDAO;
-  private connectionDAO: ProjectPaymentConnectionDAO;
+  private readonly platformEvents: PlatformProviderEventDAO;
+  private readonly projectEvents: ProjectProviderEventDAO;
+  private readonly connectionDAO: ProjectPaymentConnectionDAO;
+  private readonly connectionService: ProjectPaymentConnectionService;
 
   constructor(private readonly prisma: PrismaClient) {
-    this.platformEventDAO = new PlatformProviderEventDAO(prisma);
-    this.projectEventDAO = new ProjectProviderEventDAO(prisma);
-    this.platformPaymentService = new PlatformPaymentService(prisma);
-    this.projectPaymentService = new ProjectPaymentService(prisma);
-    this.connectionService = new ProjectPaymentConnectionService(prisma);
-    this.projectDAO = new ProjectDAO(prisma);
+    this.platformEvents = new PlatformProviderEventDAO(prisma);
+    this.projectEvents = new ProjectProviderEventDAO(prisma);
     this.connectionDAO = new ProjectPaymentConnectionDAO(prisma);
+    this.connectionService = new ProjectPaymentConnectionService(prisma);
   }
 
   async ingest(input: {
@@ -54,207 +51,132 @@ export class PaymentWebhookService {
     headers: Record<string, string>;
   }): Promise<'processed' | 'duplicate'> {
     const { provider, target, rawBody, headers } = input;
-
-    // 1. Unknown provider or wrong audience → 404 upstream
-    const flow = target.kind;
-    if (!isProviderKey(provider)) throw new UnsupportedWebhookProviderError(provider);
-    const manifest = getManifest(provider);
-    if (!manifest.audiences.includes(flow)) {
+    if (!isProviderKey(provider) || !getManifest(provider).audiences.includes(target.kind)) {
       throw new UnsupportedWebhookProviderError(provider);
     }
 
-    // 2. Resolve adapter + event scope (documented exception: DB reads before signature check)
-    let adapter: PaymentProvider;
-    let connectionId: string | null = null;
-    let connectionEnabled = true;
-    if (target.kind === 'platform') {
-      adapter = getPlatformProvider(provider);
-    } else {
-      const project = await this.projectDAO.findById(target.projectId);
-      if (!project) throw new ProjectNotFoundError(target.projectId);
-      const connection = await this.connectionDAO.findByProjectAndProvider(
-        target.projectId, provider, getPaymentEnvironment(),
-      );
-      if (!connection) throw new PaymentConnectionNotFoundError(`${target.projectId}/${provider}`);
-      adapter = (await this.connectionService.getAdapter(connection.id, { requireEnabled: false })).adapter;
-      connectionId = connection.id;
-      connectionEnabled = connection.isEnabled;
-    }
+    // 1. Whose event is it? The signing secret depends on it, so this one read comes before the check
+    const scope = target.kind === 'platform' ? this.platformScope(provider) : await this.projectScope(target.projectId, provider);
 
-    // 3. Verify + normalise (bad signature → throws, nothing stored)
-    const event = adapter.parseWebhook(rawBody, headers);
+    // 2. Verify and normalise. A bad signature throws and stores nothing
+    const event = scope.adapter.parseWebhook(rawBody, headers);
 
-    // 4–6. Dedupe, store, apply
-    return target.kind === 'platform'
-      ? this.ingestPlatformEvent(provider as DbProvider, adapter, event, { headers, rawBody })
-      : this.ingestProjectEvent(provider as DbProvider, connectionId!, adapter, event, { headers, rawBody }, connectionEnabled);
-  }
+    // 3. Store before applying, so a failure can be replayed
+    const stored = await this.store(scope, provider, event, { rawBody, headers });
+    if (stored.processedAt) return 'duplicate';
 
-  private async ingestPlatformEvent(
-    provider: DbProvider,
-    adapter: PaymentProvider,
-    event: ReturnType<PaymentProvider['parseWebhook']>,
-    raw: { headers: Record<string, string>; rawBody: string },
-  ): Promise<'processed' | 'duplicate'> {
-    const existing = await this.platformEventDAO.findByProviderEventId(provider, event.providerEventId);
-    if (existing?.processedAt) return 'duplicate';
-
-    let row = existing;
-    if (!row) {
-      try {
-        row = await this.platformEventDAO.create({
-          provider,
-          providerEventId: event.providerEventId,
-          eventType: event.rawType,
-          headers: raw.headers,
-          rawBody: raw.rawBody,
-        });
-      } catch (e) {
-        if (e instanceof UniqueConstraintException) {
-          row = await this.platformEventDAO.findByProviderEventId(provider, event.providerEventId);
-          if (!row) throw e;
-          if (row.processedAt) return 'duplicate';
-        } else {
-          throw e;
-        }
-      }
-    }
-
-    try {
-      const note = await this.platformPaymentService.applyEvent(event);
-      await this.platformEventDAO.markProcessed(row.id, note);
-      await this.recordChargeRef(adapter, event, 'platform');
-      return 'processed';
-    } catch (e) {
-      await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
-      throw e;
-    }
-  }
-
-  private async ingestProjectEvent(
-    provider: DbProvider,
-    connectionId: string,
-    adapter: PaymentProvider,
-    event: ReturnType<PaymentProvider['parseWebhook']>,
-    raw: { headers: Record<string, string>; rawBody: string },
-    connectionEnabled: boolean,
-  ): Promise<'processed' | 'duplicate'> {
-    const existing = await this.projectEventDAO.findByProviderEventId(provider, connectionId, event.providerEventId);
-    if (existing?.processedAt) return 'duplicate';
-
-    let row = existing;
-    if (!row) {
-      try {
-        row = await this.projectEventDAO.create({
-          provider,
-          connectionId,
-          providerEventId: event.providerEventId,
-          eventType: event.rawType,
-          headers: raw.headers,
-          rawBody: raw.rawBody,
-        });
-      } catch (e) {
-        if (e instanceof UniqueConstraintException) {
-          row = await this.projectEventDAO.findByProviderEventId(provider, connectionId, event.providerEventId);
-          if (!row) throw e;
-          if (row.processedAt) return 'duplicate';
-        } else {
-          throw e;
-        }
-      }
-    }
-
-    if (!connectionEnabled) {
-      await this.projectEventDAO.markProcessed(row.id, 'connection disconnected');
-      return 'processed';
-    }
-
-    try {
-      const note = await this.projectPaymentService.applyEvent(event, connectionId);
-      await this.projectEventDAO.markProcessed(row.id, note);
-      await this.recordChargeRef(adapter, event, 'project');
-      return 'processed';
-    } catch (e) {
-      await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
-      throw e;
-    }
-  }
-
-  /** Charge-level ref for refund matching (D3) — resolved by the adapter after the ledger
-   * row commits, best-effort, never fails the event. */
-  private async recordChargeRef(
-    adapter: PaymentProvider,
-    event: ReturnType<PaymentProvider['parseWebhook']>,
-    audience: 'platform' | 'project',
-  ): Promise<void> {
-    if (!event.paymentId || (event.type !== 'payment.succeeded' && event.type !== 'subscription.charged')) return;
-    try {
-      const ref = await adapter.resolveChargeRef?.(event.paymentId);
-      if (!ref) return;
-      if (audience === 'platform') {
-        await this.platformPaymentService.setChargeRef(event.paymentId, ref);
-      } else {
-        await this.projectPaymentService.setChargeRef(event.paymentId, ref);
-      }
-    } catch (e) {
-      log(`recordChargeRef: could not resolve charge ref for ${event.paymentId}`, e, 'warn');
-    }
+    // 4. Apply
+    if (scope.isEnabled) await this.apply(scope, stored.id, event);
+    else await scope.events.markProcessed(stored.id, 'connection disconnected');
+    return 'processed';
   }
 
   async reprocessPlatformEvent(eventId: string): Promise<void> {
-    const row = await this.platformEventDAO.findById(eventId);
-    if (!row) throw new ProviderEventNotFoundError(eventId);
-    const adapter = getPlatformProvider(row.provider);
-    const event = adapter.normalizeWebhook(row.rawBody, row.headers as Record<string, string>);
-    try {
-      const note = await this.platformPaymentService.applyEvent(event);
-      await this.platformEventDAO.markProcessed(row.id, note);
-      await this.recordChargeRef(adapter, event, 'platform');
-    } catch (e) {
-      await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
-      throw e;
-    }
+    const stored = await this.getPlatformEvent(eventId);
+    await this.replay(this.platformScope(stored.provider), stored);
   }
 
-  async reprocessProjectEvent(eventId: string, projectId?: string): Promise<void> {
-    const row = await this.projectEventDAO.findById(eventId);
-    if (!row) throw new ProviderEventNotFoundError(eventId);
-    if (projectId) {
-      const connection = await this.connectionDAO.findById(row.connectionId);
-      if (connection?.projectId !== projectId) throw new ProviderEventNotFoundError(eventId);
-    }
-    const { adapter } = await this.connectionService.getAdapter(row.connectionId, { requireEnabled: false });
-    const event = adapter.normalizeWebhook(row.rawBody, row.headers as Record<string, string>);
-    try {
-      const note = await this.projectPaymentService.applyEvent(event, row.connectionId);
-      await this.projectEventDAO.markProcessed(row.id, note);
-      await this.recordChargeRef(adapter, event, 'project');
-    } catch (e) {
-      await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
-      throw e;
-    }
+  /** `projectId` is the caller's project: an event of another project is reported as not found. */
+  async reprocessProjectEvent(eventId: string, projectId: string): Promise<void> {
+    const stored = await this.getProjectEvent(eventId);
+    const connection = await this.connectionDAO.findById(stored.connectionId);
+    if (connection?.projectId !== projectId) throw new ProviderEventNotFoundError(eventId);
+    await this.replay(await this.connectionScope(connection.id), stored);
   }
 
   async listPlatformEvents(options: { provider?: DbProvider; pagination?: PaginationInput }) {
-    return this.platformEventDAO.list({ pagination: options.pagination, filters: { provider: options.provider } });
+    return this.platformEvents.list({ pagination: options.pagination, filters: { provider: options.provider } });
   }
 
   async listProjectEvents(options: { provider?: DbProvider; connectionId?: string; connectionIds?: string[]; pagination?: PaginationInput }) {
-    return this.projectEventDAO.list({
-      pagination: options.pagination,
-      filters: { provider: options.provider, connectionId: options.connectionId, connectionIds: options.connectionIds },
-    });
+    const { pagination, ...filters } = options;
+    return this.projectEvents.list({ pagination, filters });
   }
 
   async getPlatformEvent(id: string) {
-    const event = await this.platformEventDAO.findById(id);
+    const event = await this.platformEvents.findById(id);
     if (!event) throw new ProviderEventNotFoundError(id);
     return event;
   }
 
   async getProjectEvent(id: string) {
-    const event = await this.projectEventDAO.findById(id);
+    const event = await this.projectEvents.findById(id);
     if (!event) throw new ProviderEventNotFoundError(id);
     return event;
+  }
+
+  // ── Scopes ──
+
+  private platformScope(provider: ProviderKey): EventScope {
+    return {
+      adapter: getPlatformProvider(provider),
+      events: this.platformEvents,
+      payments: new PlatformPaymentService(this.prisma),
+      isEnabled: true,
+    };
+  }
+
+  private async projectScope(projectId: string, provider: ProviderKey): Promise<EventScope> {
+    const connection = await this.connectionService.getForProject(projectId, provider);
+    if (!connection) throw new PaymentConnectionNotFoundError(`${projectId}/${provider}`);
+    return this.connectionScope(connection.id);
+  }
+
+  private async connectionScope(connectionId: string): Promise<EventScope> {
+    const { adapter, connection } = await this.connectionService.getAdapter(connectionId, { requireEnabled: false });
+    return {
+      adapter,
+      events: this.projectEvents,
+      payments: new ProjectPaymentService(this.prisma),
+      connectionId,
+      isEnabled: connection.isEnabled,
+    };
+  }
+
+  // ── Store, apply, replay ──
+
+  private async store(
+    scope: EventScope,
+    provider: ProviderKey,
+    event: NormalizedEvent,
+    raw: { rawBody: string; headers: Record<string, string> },
+  ): Promise<StoredEvent> {
+    const key = { provider, providerEventId: event.providerEventId, connectionId: scope.connectionId };
+    const existing = await scope.events.findByKey(key);
+    if (existing) return existing;
+    try {
+      return await scope.events.create({ ...key, eventType: event.rawType, ...raw });
+    } catch (e) {
+      // Two deliveries of the same event at once: the other one stored it
+      const other = e instanceof UniqueConstraintException ? await scope.events.findByKey(key) : null;
+      if (!other) throw e;
+      return other;
+    }
+  }
+
+  private async replay(scope: EventScope, stored: StoredEvent): Promise<void> {
+    // Verified when it was stored; a timestamped signature can't be checked again later
+    await this.apply(scope, stored.id, scope.adapter.normalizeWebhook(stored.rawBody, stored.headers as Record<string, string>));
+  }
+
+  private async apply(scope: EventScope, storedId: string, event: NormalizedEvent): Promise<void> {
+    try {
+      await scope.events.markProcessed(storedId, await scope.payments.applyEvent(event, scope.connectionId));
+    } catch (e) {
+      await scope.events.markFailed(storedId, e instanceof Error ? e.message : 'Unknown error');
+      throw e; // non-2xx: the provider retries
+    }
+    await this.recordChargeRef(scope, event);
+  }
+
+  /** Best effort, after the payment is recorded: without it, that charge's refund needs a manual look. */
+  private async recordChargeRef(scope: EventScope, event: NormalizedEvent): Promise<void> {
+    if (!event.paymentId || (event.type !== 'payment.succeeded' && event.type !== 'subscription.charged')) return;
+    try {
+      const ref = await scope.adapter.resolveChargeRef?.(event.paymentId);
+      if (ref) await scope.payments.setChargeRef(event.paymentId, ref);
+    } catch (e) {
+      log(`Could not resolve the charge ref for ${event.paymentId}`, e, 'warn');
+    }
   }
 }

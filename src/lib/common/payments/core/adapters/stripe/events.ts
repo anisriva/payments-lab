@@ -1,4 +1,3 @@
-// Stripe — event → NormalizedEvent, exactly per IMPL-STRIPE §1.6 (payloads verified at 2026-11-18.endive, E6).
 import { decodeReference } from '../../reference';
 import type { NormalizedEvent } from '../../contracts/events';
 import { PaymentValidationError } from '../../errors';
@@ -52,7 +51,7 @@ const unix = (s?: number): Date | undefined => (typeof s === 'number' ? new Date
 const money = (amountMinor?: number, currency?: string) =>
   amountMinor != null && currency ? { amountMinor, currency: currency.toUpperCase() } : undefined;
 
-/** Maps a verified Stripe webhook envelope to a NormalizedEvent, incl. our reference (§1.6, §1.7). */
+/** Maps a verified Stripe webhook envelope to a NormalizedEvent, incl. our reference. */
 export function toNormalizedEvent(payload: unknown, _headers: Record<string, string>): NormalizedEvent {
   const body = payload as StripeEvent;
   if (!body.id) throw new PaymentValidationError('Missing event id');
@@ -71,11 +70,8 @@ export function toNormalizedEvent(payload: unknown, _headers: Record<string, str
 
     if (session.mode === 'payment') {
       event.orderRef = session.id;
-      if (body.type === 'checkout.session.completed' && session.payment_status === 'paid') {
-        event.type = 'payment.succeeded';
-        event.paymentId = session.payment_intent;
-        event.amount = money(session.amount_total, session.currency);
-      } else if (body.type === 'checkout.session.async_payment_succeeded') {
+      const paidNow = body.type === 'checkout.session.completed' && session.payment_status === 'paid';
+      if (paidNow || body.type === 'checkout.session.async_payment_succeeded') {
         event.type = 'payment.succeeded';
         event.paymentId = session.payment_intent;
         event.amount = money(session.amount_total, session.currency);
@@ -98,7 +94,7 @@ export function toNormalizedEvent(payload: unknown, _headers: Record<string, str
       event.type = 'subscription.charged';
       event.subscriptionRef = invoice.parent.subscription_details?.subscription;
       event.reference = decodeReference(invoice.parent.subscription_details?.metadata?.folio_ref);
-      event.paymentId = invoice.id; // subscription payments are recorded by invoice id (E6.2)
+      event.paymentId = invoice.id; // subscription payments are recorded by invoice id
       event.amount = money(invoice.amount_paid, invoice.currency);
       const period = invoice.lines?.data?.[0]?.period;
       const start = unix(period?.start);
@@ -131,7 +127,7 @@ export function toNormalizedEvent(payload: unknown, _headers: Record<string, str
 
   if (body.type === 'refund.created' || body.type === 'refund.updated') {
     const refund = object as StripeRefund;
-    if (refund.status === 'succeeded') { // E-S1: both events arrive already succeeded; the refund id dedupes
+    if (refund.status === 'succeeded') { // both events arrive already succeeded; the refund id dedupes
       event.type = 'payment.refunded';
       event.paymentId = refund.payment_intent;
       event.refundRef = refund.id;

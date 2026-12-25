@@ -1,0 +1,33 @@
+model PlatformDiscount {
+  id                       String          @id @default(uuid())
+  code                     String          @unique
+  name                     String
+  type                     DiscountType
+  value                    Int             // percent 1–100, or minor units for fixed_amount
+  currencyCode             String?         @db.Char(3)
+  duration                 DiscountDuration
+  durationCycles           Int?
+  maxRedemptions           Int?
+  maxRedemptionsPerCustomer Int?
+  startsAt                 DateTime        @default(now())
+  endsAt                   DateTime?
+  isActive                 Boolean         @default(true)
+  providerDiscountRefs     Json?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  prices                   PlatformDiscountPrice[]
+
+  @@map("platform_discounts")
+}
+
+model PlatformDiscountPrice {
+  id                      String          @id @default(uuid())
+  discountId              String
+  platformPlanPriceId     String?
+  platformOfferingPriceId String?
+
+  discount                PlatformDiscount @relation(fields: [discountId], references: [id], onDelete: Cascade)
+
+  @@map("platform_discount_prices")
+}

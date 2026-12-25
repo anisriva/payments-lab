@@ -21,6 +21,12 @@ const eslintConfig = [
     ],
   },
   {
+    rules: {
+      // `_name` = deliberately unused (base-class defaults, stand-ins, dropped fields)
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    },
+  },
+  {
     files: ['src/lib/common/payments/core/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
@@ -55,7 +61,19 @@ const eslintConfig = [
     },
   },
   {
+    // Only the core knows providers: everything else asks a manifest or a feature
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/lib/common/payments/**', '**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: "BinaryExpression[operator=/^[!=]==?$/] > Literal[value=/^(razorpay|dodo|stripe|paypal)$/]",
+        message: 'Do not branch on a provider key — use manifest features or facts (12.payment-adapters.md).',
+      }],
+    },
+  },
+  {
     files: ['src/lib/**/services/**/*.ts'],
+    ignores: ['**/__tests__/**'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [

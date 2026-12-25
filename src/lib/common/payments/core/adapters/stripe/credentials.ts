@@ -1,4 +1,3 @@
-// Stripe — from docs/specs/IMPL-STRIPE.md §1.1 (pass 2). Needs §1.11 #1 (providerSet) — build Step 1.
 import { z } from 'zod';
 import { defineCredentials } from '../../contracts/credentials';
 

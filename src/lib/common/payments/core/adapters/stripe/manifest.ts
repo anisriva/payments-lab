@@ -1,7 +1,3 @@
-// Stripe — from docs/specs/IMPL-STRIPE.md §1 (pass 2, OpenAPI 2026-11-18.endive).
-// This is the manifest as it stands AFTER build Step 4. Step 2 registers it with every feature false except
-// credentials.verify, webhook.verify and the four webhook.* features; each other `true` below flips in the step
-// that implements it (the registry refuses a `true` feature without its method).
 import { defineManifest } from '../../contracts/manifest';
 
 const STRIPE_RECEIVERS = [
@@ -16,17 +12,17 @@ export const STRIPE_MANIFEST = defineManifest({
   audiences: ['project'], // BYOP only — never platform billing
   features: {
     // ── Required ──
-    'credentials.verify': { supported: true },              // Step 2 — GET /v1/webhook_endpoints?limit=1
-    'webhook.verify': { supported: true },                  // Step 2 — Stripe-Signature, HMAC-SHA256
+    'credentials.verify': { supported: true },              // GET /v1/webhook_endpoints?limit=1
+    'webhook.verify': { supported: true },                  // Stripe-Signature, HMAC-SHA256
     // ── One-time payments ──
-    'checkout.one_time': { supported: true },   // Step 3 — Checkout mode=payment
-    'checkout.custom_amount': { supported: true },   // Step 3 — line_items[].price_data
+    'checkout.one_time': { supported: true },   // Checkout mode=payment
+    'checkout.custom_amount': { supported: true },   // line_items[].price_data
     'checkout.client_confirmation': { supported: false },   // redirect; the return page polls
-    'payment.read': { supported: true },   // Step 3 — GET /v1/checkout/sessions/{id}
-    // ── Subscription plans (Product + Price, design A) ──
-    'subscription_plan.create': { supported: true },   // Step 4 — POST /v1/products, then POST /v1/prices
-    'subscription_plan.update': { supported: true },   // Step 4 — product name
-    'subscription_plan.disable': { supported: true },   // Step 4 — price active=false/true
+    'payment.read': { supported: true },   // GET /v1/checkout/sessions/{id}
+    // ── Subscription plans (Product + Price) ──
+    'subscription_plan.create': { supported: true },   // POST /v1/products, then POST /v1/prices
+    'subscription_plan.update': { supported: true },   // product name
+    'subscription_plan.disable': { supported: true },   // price active=false/true
     'subscription_plan.delete': {
       supported: false,
       manual: {
@@ -38,11 +34,11 @@ export const STRIPE_MANIFEST = defineManifest({
       },
     },
     // ── Subscriptions ──
-    'subscription.create': { supported: true },   // Step 4 — Checkout mode=subscription; id only after payment
-    'subscription.read': { supported: true },   // Step 4 — GET /v1/subscriptions/{id}
-    'subscription.cancel': { supported: true },   // Step 4 — DELETE /v1/subscriptions/{id} (404 = already canceled)
-    'subscription.cancel_at_period_end': { supported: true },   // Step 4 — cancel_at_period_end=true
-    // ── Refunds / discounts: researched ✅ (§1.3), no flow calls them yet ──
+    'subscription.create': { supported: true },   // Checkout mode=subscription; id only after payment
+    'subscription.read': { supported: true },   // GET /v1/subscriptions/{id}
+    'subscription.cancel': { supported: true },   // DELETE /v1/subscriptions/{id} (404 = already canceled)
+    'subscription.cancel_at_period_end': { supported: true },   // cancel_at_period_end=true
+    // ── Refunds and discounts ──
     'refund.create': {
       supported: false,
       manual: {
@@ -55,11 +51,12 @@ export const STRIPE_MANIFEST = defineManifest({
     'discount.apply': { supported: true },
     // ── Webhook management ──
     'webhook.read': { supported: true },                    // Step 2
-    'webhook.write': { supported: true },                   // Step 2 — secret returned only on create (§1.11 #1)
+    'webhook.write': { supported: true },                   // secret returned only on create
     'webhook.disable': { supported: true },                 // Step 2
-    'webhook.delete': { supported: true },                  // Step 2 — 404 = already removed
+    'webhook.delete': { supported: true },                  // 404 = already removed
     // ── Account ──
     'account.subscriptions_check': { supported: false },   // no operation
+    'account.discounts_check': { supported: true },         // restricted keys need Coupons Write
   },
   facts: { merchantOfRecord: false }, // Stripe Tax is a separate product the creator may enable
   coverage: [

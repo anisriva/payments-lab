@@ -1,0 +1,50 @@
+// LAB ONLY — do not copy. Folio has the real Project, PlatformUser and ProjectUser;
+// add the back-relations listed on these three to them.
+
+// LAB-ONLY stand-in for Folio's platform user (the creator paying Folio).
+model PlatformUser {
+  id        String   @id @default(uuid())
+  email     String   @unique @db.VarChar(255)
+  name      String?  @db.VarChar(150)
+  createdAt DateTime @default(now())
+
+  subscriptions PlatformSubscription[]
+  orders        PlatformOrder[]
+
+  @@map("platform_users")
+}
+
+// LAB-ONLY stub of Folio's Project.
+model Project {
+  id          String   @id @default(uuid())
+  name        String   @unique @db.VarChar(150)
+  countryCode String   @db.Char(2)
+  createdAt   DateTime @default(now())
+
+  connections           ProjectPaymentConnection[]
+  offerings             ProjectOffering[]
+  orders                ProjectOrder[]
+  subscriptions         ProjectSubscription[]
+  payments              ProjectPayment[]
+  users                 ProjectUser[]
+  platformSubscriptions PlatformSubscription[]
+  platformOrders        PlatformOrder[]
+  discounts             ProjectDiscount[]
+
+  @@map("projects")
+}
+
+// LAB-ONLY stand-in for Folio's project user (the buyer paying the creator).
+model ProjectUser {
+  id        String   @id @default(uuid())
+  projectId String
+  email     String   @db.VarChar(255)
+  createdAt DateTime @default(now())
+
+  project       Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  orders        ProjectOrder[]
+  subscriptions ProjectSubscription[]
+
+  @@unique([projectId, email])
+  @@map("project_users")
+}

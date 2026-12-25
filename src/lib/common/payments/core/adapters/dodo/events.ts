@@ -15,6 +15,7 @@ interface DodoEventData {
   settlement_amount?: number;
   settlement_tax?: number;
   settlement_currency?: string;
+  total_amount?: number;
   amount?: number;
   currency?: string;
   is_partial?: boolean;
@@ -30,7 +31,7 @@ interface DodoWebhookPayload {
   data?: DodoEventData;
 }
 
-/** Maps a verified Dodo webhook envelope to a NormalizedEvent, incl. our reference (IMPL-DODO §1.6). */
+/** Maps a verified Dodo webhook envelope to a NormalizedEvent, incl. our reference. */
 export function toNormalizedEvent(payload: unknown, headers: Record<string, string>): NormalizedEvent {
   const providerEventId = headers['webhook-id'];
   if (!providerEventId) {
@@ -48,7 +49,7 @@ export function toNormalizedEvent(payload: unknown, headers: Record<string, stri
     reference: decodeReference(data.metadata?.folio_ref),
   };
 
-  // Net settlement: what the merchant actually receives, tax excluded (§1.8)
+  // Net settlement: what the merchant actually receives, tax excluded
   const amount =
     data.settlement_amount != null && data.settlement_currency
       ? { amountMinor: data.settlement_amount - (data.settlement_tax ?? 0), currency: data.settlement_currency }
@@ -69,6 +70,7 @@ export function toNormalizedEvent(payload: unknown, headers: Record<string, stri
     case 'payment.succeeded':
       event.paymentId = data.payment_id;
       event.amount = amount;
+      event.chargedTotalMinor = data.total_amount;
       if (data.subscription_id) {
         event.type = 'subscription.charged';
         event.subscriptionRef = data.subscription_id;

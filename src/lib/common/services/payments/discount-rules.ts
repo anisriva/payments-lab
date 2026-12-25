@@ -26,23 +26,14 @@ export type ValidatedDiscount<T extends DiscountRow> = {
   finalAmountMinor: number;
 };
 
-/** True when a provider call failed because the lazily-created discount object is gone (recreate once). */
-export function providerDiscountMissing(e: unknown): boolean {
-  const err = e as { statusCode?: number; code?: string; error?: { description?: string } } | null;
-  const msg = err?.error?.description ?? (e instanceof Error ? e.message : '');
-  return err?.statusCode === 404 || err?.code === 'resource_missing'
-    || /no such coupon|resource_missing|not_found|not found/i.test(msg ?? '');
-}
-
 /** Codes are case-insensitive; stored upper-cased. */
 export function normalizeDiscountCode(code: string): string {
   return code.trim().toUpperCase();
 }
 
 /**
- * All the rules a discount must pass to be applied at checkout (spec D1).
- * `priceIds` are the DiscountPrice rows: empty = applies to every price;
- * otherwise `priceId` must be one of them.
+ * All the rules a discount must pass to be applied at checkout.
+ * `restrictedPriceIds` empty = valid for every price.
  */
 export function assertDiscountUsable<T extends DiscountRow>(
   discount: T,
@@ -75,7 +66,7 @@ export function assertDiscountUsable<T extends DiscountRow>(
     throw new PaymentValidationError(`You've already used discount code ${discount.code}`);
   }
 
-  // Provider can apply the discount itself, or Folio self-applies on a one-time
+  // The provider applies the discount itself, or we reduce the amount ourselves on a one-time
   // checkout whose amount it controls (checkout.custom_amount).
   const providerApplies = supports(ctx.manifest, 'discount.apply');
   if (ctx.kind === 'recurring' && !providerApplies) {

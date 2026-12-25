@@ -1,6 +1,7 @@
 import Razorpay from 'razorpay';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
 import { BasePaymentProvider } from '../../base-provider';
+import { contextMetadata, hmacSha256, isRejection, readProviderFailure, requestJson, safeEqual } from '../../http';
 import { encodeReference } from '../../reference';
 import { toNormalizedEvent } from './events';
 import { RAZORPAY_MANIFEST } from './manifest';
@@ -21,15 +22,12 @@ import type {
 import type { CheckoutStart } from '../../contracts/checkout';
 import { PaymentValidationError } from '../../errors';
 
-function hmacSha256Hex(secret: string, data: string): string {
-  return createHmac('sha256', secret).update(data).digest('hex');
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
+/** What Razorpay's modal hands the browser after a payment (client.ts), plus which kind of record it pays. */
+const CLIENT_CONFIRMATION = z.object({
+  paymentId: z.string(),
+  signature: z.string(),
+  kind: z.enum(['order', 'subscription']).default('order'),
+});
 
 export class RazorpayProvider extends BasePaymentProvider {
   readonly manifest = RAZORPAY_MANIFEST;
@@ -42,30 +40,18 @@ export class RazorpayProvider extends BasePaymentProvider {
     this.razorpay = new Razorpay({ key_id: this.credentials.keyId, key_secret: this.credentials.keySecret });
   }
 
-  protected async doVerifyCredentials(): Promise<CredentialCheck> {
-    const prefix = this.environment === 'test' ? 'rzp_test_' : 'rzp_live_';
-    if (!this.credentials.keyId.startsWith(prefix)) {
-      return {
-        valid: false,
-        reason: 'wrong_mode',
-        detail: `${this.environment} environment requires ${prefix} keys`,
-      };
-    }
-    try {
-      await this.razorpay.orders.all({ count: 1 });
-      return { valid: true };
-    } catch (e) {
-      const statusCode = (e as { statusCode?: unknown })?.statusCode;
-      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-        return { valid: false, reason: 'invalid_credentials', detail: 'Razorpay rejected the credentials' };
-      }
-      throw e; // outages are thrown, never reported as invalid credentials
-    }
+  protected doVerifyCredentials(): Promise<CredentialCheck> {
+    const prefix = `rzp_${this.environment}_`;
+    return this.checkKey({
+      matchesMode: this.credentials.keyId.startsWith(prefix),
+      modeHint: `${this.environment} environment requires ${prefix} keys`,
+      probe: () => this.razorpay.orders.all({ count: 1 }),
+    });
   }
 
   protected verifyWebhookSignature(rawBody: string, headers: Record<string, string>): boolean {
     const sig = headers['x-razorpay-signature'];
-    return !!sig && safeEqual(hmacSha256Hex(this.credentials.webhookSecret, rawBody), sig);
+    return !!sig && safeEqual(hmacSha256(this.credentials.webhookSecret, rawBody, 'hex'), sig);
   }
 
   protected toNormalizedEvent(payload: unknown, headers: Record<string, string>) {
@@ -74,7 +60,7 @@ export class RazorpayProvider extends BasePaymentProvider {
 
   protected async doCreateOneTimeCheckout(input: OneTimeCheckoutInput): Promise<CheckoutStart> {
     const ref = encodeReference(input.reference);
-    const notes = { folio_ref: ref, ...contextNotes(input.context) };
+    const notes = { folio_ref: ref, ...contextMetadata(input.context) };
     const order = await this.razorpay.orders.create({
       amount: input.amount.amountMinor,
       currency: input.amount.currency,
@@ -87,7 +73,7 @@ export class RazorpayProvider extends BasePaymentProvider {
         kind: 'modal',
         options: {
           key: this.credentials.keyId,
-          name: 'Payments Lab',
+          name: input.merchantName,
           description: input.description,
           order_id: order.id,
           amount: input.amount.amountMinor,
@@ -100,13 +86,13 @@ export class RazorpayProvider extends BasePaymentProvider {
   }
 
   protected async doConfirmClientPayment(input: { providerRef: string; payload: unknown }): Promise<ClientConfirmation> {
-    const parsed = RAZORPAY_CLIENT_CONFIRMATION.safeParse(input.payload);
+    const parsed = CLIENT_CONFIRMATION.safeParse(input.payload);
     if (!parsed.success) return { confirmed: false };
     const { paymentId, signature, kind } = parsed.data;
     const data = kind === 'subscription'
       ? `${paymentId}|${input.providerRef}`
       : `${input.providerRef}|${paymentId}`;
-    return safeEqual(hmacSha256Hex(this.credentials.keySecret, data), signature)
+    return safeEqual(hmacSha256(this.credentials.keySecret, data, 'hex'), signature)
       ? { confirmed: true, paymentId }
       : { confirmed: false };
   }
@@ -138,7 +124,7 @@ export class RazorpayProvider extends BasePaymentProvider {
 
   protected async doCreateSubscription(input: SubscriptionCheckoutInput): Promise<CheckoutStart> {
     const ref = encodeReference(input.reference);
-    const notes = { folio_ref: ref, ...contextNotes(input.context) };
+    const notes = { folio_ref: ref, ...contextMetadata(input.context) };
     const sub = await this.razorpay.subscriptions.create({
       plan_id: input.planRef,
       total_count: input.totalCycles,
@@ -152,7 +138,7 @@ export class RazorpayProvider extends BasePaymentProvider {
         kind: 'modal',
         options: {
           key: this.credentials.keyId,
-          name: 'Payments Lab',
+          name: input.merchantName,
           description: input.description,
           subscription_id: sub.id,
           prefill: { email: input.buyer?.email, name: input.buyer?.name },
@@ -179,30 +165,32 @@ export class RazorpayProvider extends BasePaymentProvider {
       await this.razorpay.plans.all({ count: 1 });
       return true;
     } catch (e) {
-      const statusCode = (e as { statusCode?: unknown })?.statusCode;
-      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) return false;
+      if (isRejection(readProviderFailure(e).statusCode)) return false;
       throw e;
     }
   }
 
   // ── Webhook management (merchant-context endpoints, undocumented — fetch, not the SDK) ──
 
-  private webhookAuth(): string {
-    return 'Basic ' + Buffer.from(`${this.credentials.keyId}:${this.credentials.keySecret}`).toString('base64');
+  private webhookRequest<T>(method: string, path = '', body?: unknown): Promise<T> {
+    const { keyId, keySecret } = this.credentials;
+    return requestJson<T>(`https://api.razorpay.com/v1/webhooks${path}`, {
+      method,
+      headers: {
+        Authorization: 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64'),
+        'Content-Type': 'application/json',
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    }, (b) => {
+      const error = (b as { error?: { description?: string; code?: string } } | null)?.error;
+      return { message: error?.description, code: error?.code };
+    });
   }
 
-  private async webhookRequest<T>(method: string, path = '', body?: unknown): Promise<T> {
-    const res = await fetch(`https://api.razorpay.com/v1/webhooks${path}`, {
-      method,
-      headers: { Authorization: this.webhookAuth(), 'Content-Type': 'application/json' },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok) {
-      const description = (json as { error?: { description?: string } } | null)?.error?.description ?? `HTTP ${res.status}`;
-      throw { statusCode: res.status, error: { description } };
-    }
-    return json as T;
+  /** Razorpay wants events as { name: true } and, unlike the others, a secret we choose. */
+  private webhookBody(input: WebhookInput, active: boolean) {
+    if (!input.secret) throw new PaymentValidationError('A webhook secret is required');
+    return { url: input.url, secret: input.secret, active, events: Object.fromEntries(input.events.map((e) => [e, true])) };
   }
 
   private toProviderWebhook(item: unknown): ProviderWebhook {
@@ -229,41 +217,12 @@ export class RazorpayProvider extends BasePaymentProvider {
   }
 
   protected async doCreateWebhook(input: WebhookInput): Promise<ProviderWebhook> {
-    if (!input.secret) throw new PaymentValidationError('A webhook secret is required');
-    const res = await this.webhookRequest<unknown>('POST', '', {
-      url: input.url,
-      secret: input.secret,
-      active: true,
-      events: Object.fromEntries(input.events.map((e) => [e, true])),
-    });
-    return this.toProviderWebhook(res);
+    return this.toProviderWebhook(await this.webhookRequest('POST', '', this.webhookBody(input, true)));
   }
 
   protected async doUpdateWebhook(id: string, input: WebhookInput & { active: boolean }): Promise<ProviderWebhook> {
-    if (!input.secret) throw new PaymentValidationError('A webhook secret is required');
-    const res = await this.webhookRequest<unknown>('PUT', `/${id}`, {
-      url: input.url,
-      secret: input.secret,
-      active: input.active,
-      events: Object.fromEntries(input.events.map((e) => [e, true])),
-    });
-    return this.toProviderWebhook(res);
+    return this.toProviderWebhook(await this.webhookRequest('PUT', `/${id}`, this.webhookBody(input, input.active)));
   }
-}
-
-import { z } from 'zod';
-const RAZORPAY_CLIENT_CONFIRMATION = z.object({
-  paymentId: z.string(),
-  signature: z.string(),
-  kind: z.enum(['order', 'subscription']).default('order'),
-});
-
-function contextNotes(context?: { projectId?: string; platformUserId?: string; sku?: string }): Record<string, string> {
-  const notes: Record<string, string> = {};
-  if (context?.projectId) notes.project_id = context.projectId;
-  if (context?.platformUserId) notes.platform_user_id = context.platformUserId;
-  if (context?.sku) notes.sku = context.sku;
-  return notes;
 }
 
 function mapSubscriptionStatus(status: string): SubscriptionStatus {

@@ -62,11 +62,12 @@ export const RAZORPAY_MANIFEST = defineManifest({
       supported: false,
       manual: {
         title: 'Delete the webhook yourself',
-        steps: ['Razorpay dashboard → Account & Settings → Webhooks → delete the Payments Lab webhook.'],
+        steps: ['Razorpay dashboard → Account & Settings → Webhooks → delete the webhook with this URL.'],
         shows: ['webhookUrl'],
       },
     },
     'account.subscriptions_check': { supported: true },
+    'account.discounts_check': OFF, // keys are not scoped
   },
   facts: { merchantOfRecord: false },
   coverage: [

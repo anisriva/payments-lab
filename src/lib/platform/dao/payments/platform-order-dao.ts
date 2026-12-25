@@ -2,7 +2,8 @@ import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, PlatformOrder, PaymentStatus, Prisma } from '@/generated/prisma';
-import type { PlatformOrderCreateInput, PlatformOrderUpdateInput, PlatformOrderListOptions } from './types';
+import type { PlatformOrderCreateInput, PlatformOrderListOptions } from './types';
+import type { OrderStore, OrderUpdate } from '@/lib/common/dao/payments/stores';
 
 const platformOrderListInclude = {
   payments: { select: { kind: true, amount: true, currencyCode: true } },
@@ -12,14 +13,14 @@ export type PlatformOrderWithPayments = Prisma.PlatformOrderGetPayload<{
   include: typeof platformOrderListInclude;
 }>;
 
-export class PlatformOrderDAO {
+export class PlatformOrderDAO implements OrderStore<PlatformOrder> {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<PlatformOrder | null> {
     return this.prisma.platformOrder.findUnique({ where: { id } });
   }
 
-  async findByProviderOrderId(ref: string): Promise<PlatformOrder | null> {
+  async findByProviderRef(ref: string): Promise<PlatformOrder | null> {
     return this.prisma.platformOrder.findUnique({ where: { providerOrderId: ref } });
   }
 
@@ -31,7 +32,7 @@ export class PlatformOrderDAO {
     }
   }
 
-  async update(id: string, data: PlatformOrderUpdateInput): Promise<PlatformOrder> {
+  async update(id: string, data: OrderUpdate): Promise<PlatformOrder> {
     try {
       return await this.prisma.platformOrder.update({ where: { id }, data });
     } catch (error) {
@@ -39,7 +40,7 @@ export class PlatformOrderDAO {
     }
   }
 
-  async updateIfStatus(id: string, from: PaymentStatus[], data: PlatformOrderUpdateInput): Promise<boolean> {
+  async updateIfStatus(id: string, from: PaymentStatus[], data: OrderUpdate): Promise<boolean> {
     try {
       const { count } = await this.prisma.platformOrder.updateMany({
         where: { id, status: { in: from } },

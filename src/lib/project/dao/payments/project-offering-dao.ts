@@ -13,6 +13,10 @@ export class ProjectOfferingDAO {
     });
   }
 
+  async findActiveForItem(projectId: string, module: string, moduleItemId: string): Promise<ProjectOffering | null> {
+    return this.prisma.projectOffering.findFirst({ where: { projectId, module, moduleItemId, isActive: true } });
+  }
+
   async create(data: ProjectOfferingCreateInput): Promise<ProjectOffering> {
     try {
       return await this.prisma.projectOffering.create({

@@ -24,6 +24,7 @@ import {
   PaymentRequestRejectedError,
   PaymentValidationError,
 } from './errors';
+import { isRejection, readProviderFailure } from './http';
 
 /**
  * Input checks + error wrapping for every provider call.
@@ -152,18 +153,41 @@ export abstract class BasePaymentProvider implements PaymentProvider {
     return this.wrap(() => this.doCheckSubscriptionsAvailable());
   }
 
+  async checkDiscountsAllowed(): Promise<{ ok: boolean; detail?: string }> {
+    return this.wrap(() => this.doCheckDiscountsAllowed());
+  }
+
+  /**
+   * The credential check every adapter runs: right mode first, then one cheap authenticated read.
+   * A 4xx means bad keys; an outage is thrown, never reported as bad keys.
+   */
+  protected async checkKey(key: {
+    matchesMode: boolean;
+    modeHint: string;
+    probe: () => Promise<unknown>;
+    saysWrongMode?: (detail: string) => boolean;
+  }): Promise<CredentialCheck> {
+    if (!key.matchesMode) return { valid: false, reason: 'wrong_mode', detail: key.modeHint };
+    try {
+      await key.probe();
+      return { valid: true };
+    } catch (e) {
+      const { statusCode, message } = readProviderFailure(e);
+      if (!isRejection(statusCode)) throw e;
+      return { valid: false, reason: key.saysWrongMode?.(message) ? 'wrong_mode' : 'invalid_credentials', detail: message };
+    }
+  }
+
   private async wrap<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } catch (e) {
-      if (e instanceof PaymentValidationError || e instanceof PaymentProviderError) {
-        throw e;
+      if (e instanceof PaymentValidationError || e instanceof PaymentCapabilityNotSupportedError) throw e;
+      const { statusCode, message, providerCode } = readProviderFailure(e);
+      if (isRejection(statusCode)) {
+        throw new PaymentRequestRejectedError(this.manifest.brand.name, message, statusCode!, providerCode);
       }
-      const statusCode = (e as { statusCode?: unknown })?.statusCode;
-      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-        throw new PaymentRequestRejectedError(this.manifest.brand.name, this.describeError(e));
-      }
-      throw new PaymentProviderError(this.manifest.brand.name, this.describeError(e), e);
+      throw new PaymentProviderError(this.manifest.brand.name, message, e);
     }
   }
 
@@ -184,15 +208,6 @@ export abstract class BasePaymentProvider implements PaymentProvider {
 
   private assertReference(ref: { kind: string; id: string }): void {
     if (!ref?.id) throw new PaymentValidationError('A payment reference is required');
-  }
-
-  private describeError(e: unknown): string {
-    if (e && typeof e === 'object' && 'error' in e) {
-      const err = e as { error?: { description?: string } };
-      if (err.error?.description) return err.error.description;
-    }
-    if (e instanceof Error) return e.message;
-    return 'Unknown provider error';
   }
 
   protected abstract doVerifyCredentials(): Promise<CredentialCheck>;
@@ -220,4 +235,5 @@ export abstract class BasePaymentProvider implements PaymentProvider {
   protected doUpdateWebhook(_id: string, _i: WebhookInput & { active: boolean }): Promise<ProviderWebhook> { return this.unsupported('webhook management'); }
   protected doDeleteWebhook(_id: string): Promise<void> { return this.unsupported('webhook management'); }
   protected doCheckSubscriptionsAvailable(): Promise<boolean> { return this.unsupported('account checks'); }
+  protected doCheckDiscountsAllowed(): Promise<{ ok: boolean; detail?: string }> { return this.unsupported('account checks'); }
 }

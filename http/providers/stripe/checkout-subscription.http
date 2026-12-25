@@ -4,7 +4,7 @@
 @projectId = REPLACE_WITH_LAB_PROJECT_ID
 @returnUrl = https://payments-lab-blue.vercel.app/checkout/return%3Furl%3D%2Fapi%2Fproject%2F{{projectId}}%2Fpayments%2Fsubscriptions%2Fe5%26back%3D%2Fbyop%2Fprojects%2F{{projectId}}%2Fstripe%2Fstorefront%26provider%3Dstripe
 
-# E5 — subscription via Checkout (IMPL-STRIPE §1.5, §1.6, §1.7, Q5).
+# E5 — subscription via Checkout.
 
 ### E5.1 Plan = recurring Price (+ Product). Expect "id": "price_…", "recurring.interval": "month".
 # @name e5Price

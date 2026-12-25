@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PaymentProvider } from './provider';
+import { PaymentCapabilityNotSupportedError } from '../errors';
 
 export const FEATURES = {
   // ── Required ──
@@ -33,6 +34,7 @@ export const FEATURES = {
   'webhook.delete':                    { methods: ['deleteWebhook'] },
   // ── Account ──
   'account.subscriptions_check':       { methods: ['checkSubscriptionsAvailable'] },
+  'account.discounts_check':           { methods: ['checkDiscountsAllowed'] },
 } as const satisfies Record<string, { methods: readonly (keyof PaymentProvider)[]; required?: true }>;
 
 export type ProviderFeature = keyof typeof FEATURES;
@@ -54,6 +56,11 @@ export type ManualStep = z.infer<typeof manualStepSchema>;
 
 export const supports = (m: { features: Record<ProviderFeature, FeatureSupport> }, f: ProviderFeature): boolean =>
   m.features[f].supported;
+
+/** Throws a readable error when the provider can't do this. `label` completes "<brand> does not support …". */
+export function requireFeature(provider: PaymentProvider, feature: ProviderFeature, label: string): void {
+  if (!supports(provider.manifest, feature)) throw new PaymentCapabilityNotSupportedError(provider.manifest.brand.name, label);
+}
 
 /** Builds the manifest `features` object typed so every feature is present — no omissions, no extras. */
 export function mapFeatures<S extends z.ZodTypeAny>(schema: S) {

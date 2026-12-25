@@ -29,12 +29,14 @@ export interface NormalizedEvent {
   subscriptionRef?: string;
   paymentId?: string;
   amount?: Money;
+  /** What the buyer was charged in total, tax included, in the charge currency. Merchant-of-record
+   *  adapters set it on payment events: partial refunds are derived from it. */
+  chargedTotalMinor?: number;
   // payment.refunded only — paymentId carries the refunded payment's provider ref
   refundRef?: string;
   refundAmountMinor?: number;
   refundCurrency?: string;
   isFull?: boolean;
-  chargedTotalMinor?: number;
   subscriptionPeriod?: { start: Date; end: Date };
   occurredAt: Date;
 }

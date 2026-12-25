@@ -1,0 +1,93 @@
+// What was bought from the platform, and the money.
+
+// Exactly one of platformPlanPriceId / platformOfferingPriceId — enforced by a
+// CHECK constraint in the production SQL (Prisma can't express it).
+model PlatformSubscription {
+  id                      String             @id @default(uuid())
+  projectId               String
+  platformUserId          String
+  platformPlanPriceId     String?
+  platformOfferingPriceId String?
+  quantity                Int                @default(1)
+  discountId              String?
+  discountAmount          Int                @default(0)
+  provider                PaymentProvider
+  environment             PaymentEnvironment
+  providerSubscriptionId  String?            @unique
+  status                  SubscriptionStatus @default(incomplete)
+  currentPeriodStart      DateTime?
+  currentPeriodEnd        DateTime?
+  cancelAtPeriodEnd       Boolean            @default(false)
+  canceledAt              DateTime?
+  trialEnd                DateTime?
+  failureReason           String?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+
+  project               Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  platformUser          PlatformUser           @relation(fields: [platformUserId], references: [id], onDelete: Restrict)
+  platformPlanPrice     PlatformPlanPrice?     @relation(fields: [platformPlanPriceId], references: [id], onDelete: Restrict)
+  platformOfferingPrice PlatformOfferingPrice? @relation(fields: [platformOfferingPriceId], references: [id], onDelete: Restrict)
+  payments              PlatformPayment[]
+
+  // One non-ended base-plan subscription per project — partial unique index in the
+  // production SQL: (projectId) WHERE platformPlanPriceId IS NOT NULL AND status NOT IN ('canceled','completed')
+  @@index([provider, createdAt])
+  @@map("platform_subscriptions")
+}
+
+model PlatformOrder {
+  id                      String             @id @default(uuid())
+  projectId               String
+  platformUserId          String
+  platformOfferingPriceId String
+  quantity                Int                @default(1)
+  discountId              String?
+  discountAmount          Int                @default(0)
+  unitAmount              Int
+  amount                  Int
+  currencyCode            String             @db.Char(3)
+  provider                PaymentProvider
+  environment             PaymentEnvironment
+  providerOrderId         String?            @unique
+  providerPaymentId       String?
+  status                  PaymentStatus      @default(pending)
+  failureReason           String?
+  paidAt                  DateTime?
+  fulfilledAt             DateTime?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+
+  project               Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  platformUser          PlatformUser           @relation(fields: [platformUserId], references: [id], onDelete: Restrict)
+  platformOfferingPrice PlatformOfferingPrice @relation(fields: [platformOfferingPriceId], references: [id], onDelete: Restrict)
+  payments              PlatformPayment[]
+
+  @@index([provider, createdAt])
+  @@map("platform_orders")
+}
+
+model PlatformPayment {
+  id                     String             @id @default(uuid())
+  projectId              String?
+  kind                   PaymentKind
+  platformSubscriptionId String?
+  platformOrderId        String?
+  amount                 Int
+  currencyCode           String             @db.Char(3)
+  provider               PaymentProvider
+  environment            PaymentEnvironment
+  providerPaymentId      String             @unique
+  providerChargeRef      String?
+  refundOfPaymentId      String?
+  createdAt              DateTime           @default(now())
+
+  platformOrder        PlatformOrder?        @relation(fields: [platformOrderId], references: [id], onDelete: Restrict)
+  platformSubscription PlatformSubscription? @relation(fields: [platformSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf             PlatformPayment?      @relation("PlatformPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds              PlatformPayment[]     @relation("PlatformPaymentRefunds")
+
+  @@index([provider, createdAt])
+  @@index([providerChargeRef])
+  @@map("platform_payments")
+}

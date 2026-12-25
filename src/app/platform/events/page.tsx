@@ -11,15 +11,8 @@ import { EventRow } from '@/components/platform/payments/event-row';
 import { EventSheetLoader } from '@/components/platform/payments/event-sheet-loader';
 import { Suspense } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PLATFORM_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const PLATFORM_TABS = [
-  { href: '/platform/checkout/auto', label: 'Checkout' },
-  { href: '/platform/plans', label: 'Plans & credits' },
-  { href: '/platform/providers', label: 'Providers' },
-  { href: '/platform/rubric', label: 'Rubric' },
-  { href: '/platform/events', label: 'Events' },
-  { href: '/platform/discounts', label: 'Discounts' },
-];
 
 export default async function PlatformEventsPage({
   searchParams,

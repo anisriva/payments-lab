@@ -2,7 +2,8 @@ import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, ProjectOrder, PaymentStatus, Prisma } from '@/generated/prisma';
-import type { ProjectOrderCreateInput, ProjectOrderUpdateInput, ProjectOrderListOptions } from './types';
+import type { ProjectOrderCreateInput, ProjectOrderListOptions } from './types';
+import type { OrderStore, OrderUpdate } from '@/lib/common/dao/payments/stores';
 
 const projectOrderListInclude = {
   projectOfferingPrice: { include: { offering: true } },
@@ -13,7 +14,7 @@ export type ProjectOrderWithOffering = Prisma.ProjectOrderGetPayload<{
   include: typeof projectOrderListInclude;
 }>;
 
-export class ProjectOrderDAO {
+export class ProjectOrderDAO implements OrderStore<ProjectOrder> {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<ProjectOrder | null> {
@@ -22,13 +23,15 @@ export class ProjectOrderDAO {
     });
   }
 
-  async findByConnectionAndProviderOrderId(connectionId: string, ref: string): Promise<ProjectOrder | null> {
-    return await this.prisma.projectOrder.findFirst({
-      where: {
-        connectionId,
-        providerOrderId: ref,
-      },
+  async findByProviderRef(ref: string): Promise<ProjectOrder | null> {
+    return this.prisma.projectOrder.findUnique({ where: { providerOrderId: ref } });
+  }
+
+  async hasPaidFor(projectUserId: string, offeringId: string): Promise<boolean> {
+    const count = await this.prisma.projectOrder.count({
+      where: { projectUserId, status: 'paid', projectOfferingPrice: { offeringId } },
     });
+    return count > 0;
   }
 
   async create(data: ProjectOrderCreateInput): Promise<ProjectOrder> {
@@ -41,7 +44,7 @@ export class ProjectOrderDAO {
     }
   }
 
-  async update(id: string, data: ProjectOrderUpdateInput): Promise<ProjectOrder> {
+  async update(id: string, data: OrderUpdate): Promise<ProjectOrder> {
     try {
       return await this.prisma.projectOrder.update({
         where: { id },
@@ -52,7 +55,7 @@ export class ProjectOrderDAO {
     }
   }
 
-  async updateIfStatus(id: string, from: PaymentStatus[], data: ProjectOrderUpdateInput): Promise<boolean> {
+  async updateIfStatus(id: string, from: PaymentStatus[], data: OrderUpdate): Promise<boolean> {
     try {
       const { count } = await this.prisma.projectOrder.updateMany({
         where: { id, status: { in: from } },

@@ -1,15 +1,10 @@
 import type { CountryMatch, CurrencyMatch, ProviderManifest } from './contracts/manifest';
 
-function countryMatches(match: CountryMatch, country: string): boolean {
+/** Does a country or currency list (from a coverage lane or a rules row) let this value through? */
+export function allows(match: CountryMatch | CurrencyMatch, value: string): boolean {
   if (match === '*') return true;
-  if (Array.isArray(match)) return match.includes(country);
-  return !match.except.includes(country);
-}
-
-function currencyMatches(match: CurrencyMatch, currency: string): boolean {
-  if (match === '*') return true;
-  if (Array.isArray(match)) return match.includes(currency);
-  return !match.except.includes(currency);
+  if (Array.isArray(match)) return match.includes(value);
+  return !match.except.includes(value);
 }
 
 export interface CoverageResult {
@@ -26,26 +21,14 @@ export function isCovered(
 ): CoverageResult {
   for (const lane of manifest.coverage) {
     if (
-      countryMatches(lane.receivers, receiver) &&
-      countryMatches(lane.payers, payer) &&
-      currencyMatches(lane.currencies, currency)
+      allows(lane.receivers, receiver) &&
+      allows(lane.payers, payer) &&
+      allows(lane.currencies, currency)
     ) {
       return { covered: true, laneNote: lane.note };
     }
   }
   return { covered: false };
-}
-
-export function countryAllowed(match: CountryMatch | string[] | '*', country: string): boolean {
-  if (match === '*') return true;
-  if (Array.isArray(match)) return match.includes(country);
-  return !match.except.includes(country);
-}
-
-export function currencyAllowed(match: CurrencyMatch | string[] | '*', currency: string): boolean {
-  if (match === '*') return true;
-  if (Array.isArray(match)) return match.includes(currency);
-  return !match.except.includes(currency);
 }
 
 /** Every country/currency value that appears in at least one coverage lane. */

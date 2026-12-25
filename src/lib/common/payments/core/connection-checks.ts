@@ -1,6 +1,6 @@
 import { supports } from './contracts/features';
 import type { ManualStep } from './contracts/features';
-import { countryAllowed } from './coverage';
+import { allows } from './coverage';
 import type { PaymentProvider, ProviderWebhook } from './contracts/provider';
 import type { ProviderRule } from './selector';
 
@@ -61,9 +61,17 @@ const CHECK_DEFS: Record<ValidationCheckKey, { label: string; blocking: boolean 
   key_mode: { label: 'Key matches test/live mode', blocking: true },
   keys_valid: { label: 'Keys accepted by the provider', blocking: true },
   subscriptions_available: { label: 'Subscriptions available on this account', blocking: false },
-  coupons_permission: { label: 'Coupons permission', blocking: false },
+  coupons_permission: { label: 'Discount codes allowed by this key', blocking: false },
   webhook_registered: { label: 'Webhook registered', blocking: false },
 };
+
+/** The report when the checks can't even start, e.g. the platform's credentials are not configured. */
+export function failedReport(detail: string): ValidationReport {
+  const checks = (Object.keys(CHECK_DEFS) as ValidationCheckKey[]).map((key): ValidationCheckResult => ({
+    key, ...CHECK_DEFS[key], status: key === 'key_mode' ? 'fail' : 'skipped', detail: key === 'key_mode' ? detail : '',
+  }));
+  return { checks, canSave: false };
+}
 
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -91,8 +99,8 @@ export async function runConnectionChecks(
 
   // 1. Rules/coverage — the receiver's country must be inside the rules row and a lane
   if (context.receiverCountry !== undefined) {
-    const rulesOk = !context.rules || countryAllowed(context.rules.receiverCountries, context.receiverCountry);
-    const laneOk = manifest.coverage.some((lane) => countryAllowed(lane.receivers, context.receiverCountry!));
+    const rulesOk = !context.rules || allows(context.rules.receiverCountries, context.receiverCountry);
+    const laneOk = manifest.coverage.some((lane) => allows(lane.receivers, context.receiverCountry!));
     if (rulesOk && laneOk) {
       push('receiver_country', 'pass', `${context.receiverCountry} allowed`);
     } else {
@@ -143,15 +151,11 @@ export async function runConnectionChecks(
     push('subscriptions_available', 'skipped', `${name} can't check this — verify manually before selling recurring offerings`);
   }
 
-  // 3b. Coupons Write — non-blocking probe (Stripe only, E-S7; nothing is created either way)
-  if (adapter.checkCouponsPermission) {
+  // 4. Discounts allowed — scoped keys only (non-blocking, creates nothing)
+  if (supports(manifest, 'account.discounts_check')) {
     try {
-      const probe = await adapter.checkCouponsPermission();
-      if (probe.ok) {
-        push('coupons_permission', 'pass', 'Coupons Write present');
-      } else {
-        push('coupons_permission', 'fail', probe.detail ?? "Missing 'Coupons' Write — add it to the key to sell with discount codes");
-      }
+      const probe = await adapter.checkDiscountsAllowed!();
+      push('coupons_permission', probe.ok ? 'pass' : 'fail', probe.ok ? 'allowed' : probe.detail ?? 'This key cannot create discounts');
     } catch (e) {
       push('coupons_permission', 'warn', describe(e));
     }
@@ -159,7 +163,7 @@ export async function runConnectionChecks(
     push('coupons_permission', 'skipped', '');
   }
 
-  // 4. Webhook — delete → disable → manual step is handled by the caller on disconnect
+  // 5. Webhook — delete → disable → manual step is handled by the caller on disconnect
   const result: ConnectionCheckResult = { report };
   if (!context.webhook) {
     push('webhook_registered', 'skipped', '');

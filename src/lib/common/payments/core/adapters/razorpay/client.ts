@@ -1,4 +1,3 @@
-
 import { z } from 'zod';
 import type { CheckoutHandlers, CheckoutInstruction, CheckoutLauncher } from '../../contracts/checkout';
 

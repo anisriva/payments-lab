@@ -2,7 +2,7 @@ export const runtime = 'nodejs';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/common/connectors/prisma';
 import { handleRouteError } from '@/lib/common/utils/api-error-handler';
-import { subscriptionCancelSchema } from '@/schemas/platform/payments/subscription.schema';
+import { subscriptionCancelSchema } from '@/schemas/common/payments/subscription-cancel.schema';
 import { ProjectPaymentService } from '@/lib/project/services/payments/project-payment-service';
 import type { ApiResponse } from '@/types/common';
 

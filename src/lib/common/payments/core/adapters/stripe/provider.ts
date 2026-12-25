@@ -1,8 +1,8 @@
-// Stripe — from docs/stripe/spec/IMPL-STRIPE.md §1 (pass 2, OpenAPI 2026-11-18.endive).
-// No SDK: every call goes through request() with form-encoded bodies (§1.4).
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+// Stripe, without the SDK: every call goes through request() with form-encoded bodies.
+import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { BasePaymentProvider } from '../../base-provider';
+import { contextMetadata, hmacSha256, isFreshTimestamp, readProviderFailure, requestJson, safeEqual } from '../../http';
 import { encodeReference } from '../../reference';
 import { toNormalizedEvent } from './events';
 import { STRIPE_MANIFEST } from './manifest';
@@ -33,7 +33,7 @@ interface StripeWebhookEndpoint {
   url?: string;
   status?: string;
   enabled_events?: string[];
-  secret?: string; // returned only by POST /v1/webhook_endpoints (E3.1)
+  secret?: string; // returned only by POST /v1/webhook_endpoints
 }
 
 function toProviderWebhook(w: StripeWebhookEndpoint): ProviderWebhook {
@@ -53,9 +53,22 @@ function mapSubscriptionStatus(status?: string): SubscriptionStatus {
     case 'canceled':
     case 'incomplete_expired':
       return 'canceled';
-    default: // 'incomplete' and anything new; Stripe has no 'completed' (§1.5)
+    default: // 'incomplete' and anything new; Stripe has no 'completed'
       return 'incomplete';
   }
+}
+
+/** Stripe takes form-encoded bodies with bracket keys: a[b][c], a[0][b]. */
+function formEncode(params: Record<string, unknown>): URLSearchParams {
+  const out = new URLSearchParams();
+  const walk = (key: string, value: unknown): void => {
+    if (value === undefined || value === null) return;
+    if (Array.isArray(value)) value.forEach((item, i) => walk(`${key}[${i}]`, item));
+    else if (typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(`${key}[${k}]`, v);
+    else out.append(key, String(value));
+  };
+  for (const [k, v] of Object.entries(params)) walk(k, v);
+  return out;
 }
 
 export class StripeProvider extends BasePaymentProvider {
@@ -67,64 +80,36 @@ export class StripeProvider extends BasePaymentProvider {
     this.credentials = STRIPE_CREDENTIALS.runtime.parse(credentials); // validated, never cast
   }
 
-  /** Stripe takes form-encoded bodies with bracket keys: a[b][c], a[0][b] (§1.4 — raw & once split a return URL). */
-  private form(params: Record<string, unknown>): URLSearchParams {
-    const out = new URLSearchParams();
-    const walk = (key: string, value: unknown): void => {
-      if (value === undefined || value === null) return;
-      if (Array.isArray(value)) {
-        value.forEach((item, i) => walk(`${key}[${i}]`, item));
-      } else if (typeof value === 'object') {
-        for (const [k, v] of Object.entries(value)) walk(`${key}[${k}]`, v);
-      } else {
-        out.append(key, typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value));
-      }
-    };
-    for (const [k, v] of Object.entries(params)) walk(k, v);
-    return out;
-  }
-
-  private async request<T>(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.credentials.secretKey}`,
-      'Stripe-Version': STRIPE_VERSION,
-    };
-    if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
-
-    const res = await fetch(`${API}${path}`, {
+  private request<T>(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
+    return requestJson<T>(`${API}${path}`, {
       method,
-      headers,
-      ...(body && { body: this.form(body).toString() }),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok) {
-      const b = json as { error?: { code?: string; message?: string } } | null;
-      throw { statusCode: res.status, code: b?.error?.code, error: { description: b?.error?.message ?? `HTTP ${res.status}` } };
-    }
-    return json as T;
+      headers: {
+        Authorization: `Bearer ${this.credentials.secretKey}`,
+        'Stripe-Version': STRIPE_VERSION,
+        ...(body && { 'Content-Type': 'application/x-www-form-urlencoded' }),
+        ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
+      },
+      ...(body && { body: formEncode(body).toString() }),
+    }, (b) => (b as { error?: { code?: string; message?: string } } | null)?.error ?? {});
   }
 
-  protected async doVerifyCredentials(): Promise<CredentialCheck> {
-    const prefix = this.environment === 'test' ? '_test_' : '_live_';
-    if (!this.credentials.secretKey.startsWith(`rk${prefix}`) && !this.credentials.secretKey.startsWith(`sk${prefix}`)) {
-      return {
-        valid: false,
-        reason: 'wrong_mode',
-        detail: `Key doesn't match ${this.environment} mode — use an rk${prefix}… or sk${prefix}… key`,
-      };
-    }
+  /** DELETE where "already gone" is a success. */
+  private async remove(path: string): Promise<void> {
     try {
-      await this.request('GET', '/v1/webhook_endpoints?limit=1');
-      return { valid: true };
+      await this.request('DELETE', path);
     } catch (e) {
-      const statusCode = (e as { statusCode?: unknown })?.statusCode;
-      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-        const detail = (e as { error?: { description?: string } }).error?.description ?? `HTTP ${statusCode}`;
-        return { valid: false, reason: 'invalid_credentials', detail };
-      }
-      throw e; // 5xx / network / timeout → outage, not bad credentials
+      const { statusCode, providerCode } = readProviderFailure(e);
+      if (statusCode !== 404 || providerCode !== 'resource_missing') throw e;
     }
+  }
+
+  protected doVerifyCredentials(): Promise<CredentialCheck> {
+    const mode = `_${this.environment}_`;
+    return this.checkKey({
+      matchesMode: ['rk', 'sk'].some((kind) => this.credentials.secretKey.startsWith(kind + mode)),
+      modeHint: `Key doesn't match ${this.environment} mode — use an rk${mode}… or sk${mode}… key`,
+      probe: () => this.request('GET', '/v1/webhook_endpoints?limit=1'),
+    });
   }
 
   protected verifyWebhookSignature(rawBody: string, headers: Record<string, string>): boolean {
@@ -142,13 +127,10 @@ export class StripeProvider extends BasePaymentProvider {
       else if (part.slice(0, i) === 'v1') v1.push(part.slice(i + 1));
     }
     if (!t || v1.length === 0) return false;
-    if (Math.abs(Math.floor(Date.now() / 1000) - Number(t)) > 300) return false;
+    if (!isFreshTimestamp(Number(t))) return false;
 
-    const expected = Buffer.from(createHmac('sha256', secret).update(`${t}.${rawBody}`, 'utf8').digest('hex'));
-    return v1.some((sig) => {
-      const actual = Buffer.from(sig);
-      return actual.length === expected.length && timingSafeEqual(actual, expected);
-    });
+    const expected = hmacSha256(secret, `${t}.${rawBody}`, 'hex');
+    return v1.some((sig) => safeEqual(sig, expected));
   }
 
   protected toNormalizedEvent(payload: unknown, headers: Record<string, string>): NormalizedEvent {
@@ -156,31 +138,39 @@ export class StripeProvider extends BasePaymentProvider {
   }
 
   protected async doCreateOneTimeCheckout(input: OneTimeCheckoutInput): Promise<CheckoutStart> {
-    const ref = encodeReference(input.reference); // client_reference_id + metadata.folio_ref (§1.7)
-    const session = await this.request<{ id?: string; url?: string }>(
-      'POST',
-      '/v1/checkout/sessions',
-      {
-        mode: 'payment',
-        line_items: [{
-          quantity: 1,
-          price_data: { // no catalog object for one-time (E4.1)
-            currency: input.amount.currency.toLowerCase(),
-            unit_amount: input.amount.amountMinor,
-            product_data: { name: input.description },
-          },
-        }],
-        client_reference_id: ref,
-        metadata: { folio_ref: ref, ...input.context },
-        payment_intent_data: { metadata: { folio_ref: ref } },
-        customer_email: input.buyer?.email,
-        success_url: input.returnUrl,
-        cancel_url: input.returnUrl,
-        ...(input.discount ? { discounts: [{ coupon: input.discount.ref ?? input.discount.code }] } : {}),
-      },
-      `folio:${ref}:checkout`,
-    );
+    const session = await this.openSession('payment', input, {
+      line_items: [{
+        quantity: 1,
+        price_data: { // no catalog object for one-time
+          currency: input.amount.currency.toLowerCase(),
+          unit_amount: input.amount.amountMinor,
+          product_data: { name: input.description },
+        },
+      }],
+    });
     return { providerRef: session.id, instruction: { kind: 'redirect', url: session.url ?? '' } };
+  }
+
+  /** One-time and recurring checkouts are the same Stripe call in a different mode. */
+  private openSession(
+    mode: 'payment' | 'subscription',
+    input: OneTimeCheckoutInput | SubscriptionCheckoutInput,
+    items: Record<string, unknown>,
+  ) {
+    const ref = encodeReference(input.reference);
+    const coupon = input.discount?.ref;
+    return this.request<{ id?: string; url?: string }>('POST', '/v1/checkout/sessions', {
+      mode,
+      ...items,
+      // Our reference on the session, and on the object its later events are about
+      client_reference_id: ref,
+      metadata: { folio_ref: ref, ...contextMetadata(input.context) },
+      [mode === 'payment' ? 'payment_intent_data' : 'subscription_data']: { metadata: { folio_ref: ref } },
+      customer_email: input.buyer?.email,
+      success_url: input.returnUrl,
+      cancel_url: input.returnUrl,
+      ...(coupon && { discounts: [{ coupon }] }),
+    }, `folio:${ref}:checkout${coupon ? `:${coupon}` : ''}`); // a retry with a new coupon is a new request
   }
 
   protected async doGetPaymentStatus(providerRef: string): Promise<PaymentStatusResult> {
@@ -193,7 +183,7 @@ export class StripeProvider extends BasePaymentProvider {
     return { status: 'pending' };
   }
 
-  // ── Subscription plans (design A: standalone Product + Price — never product_data, §1.3/E9) ──
+  // ── Subscription plans (a standalone Product + Price) ──
 
   protected async doCreateSubscriptionPlan(input: SubscriptionPlanInput): Promise<{ providerRef: string }> {
     const run = randomUUID(); // one id per invocation ties the product and price calls together
@@ -220,7 +210,7 @@ export class StripeProvider extends BasePaymentProvider {
 
   protected async doUpdateSubscriptionPlan(providerRef: string, input: { name?: string; active?: boolean }): Promise<void> {
     if (input.name !== undefined) {
-      // providerRef is the price; the name lives on its product (amount/interval are immutable, E8.5)
+      // providerRef is the price; the name lives on its product
       const price = await this.request<{ product?: string }>('GET', `/v1/prices/${providerRef}`);
       await this.request('POST', `/v1/products/${price.product}`, { name: input.name });
     }
@@ -230,20 +220,9 @@ export class StripeProvider extends BasePaymentProvider {
   }
 
   protected async doCreateSubscription(input: SubscriptionCheckoutInput): Promise<CheckoutStart> {
-    const ref = encodeReference(input.reference);
-    const session = await this.request<{ url?: string }>('POST', '/v1/checkout/sessions', {
-      mode: 'subscription',
-      line_items: [{ price: input.planRef, quantity: 1 }],
-      client_reference_id: ref,
-      metadata: { folio_ref: ref, ...input.context },
-      subscription_data: { metadata: { folio_ref: ref } },
-      customer_email: input.buyer?.email,
-      success_url: input.returnUrl,
-      cancel_url: input.returnUrl,
-      ...(input.discount ? { discounts: [{ coupon: input.discount.ref ?? input.discount.code }] } : {}),
-    });
-    // No providerRef — session.subscription is null until paid (E5.3); services adopt it from the
-    // first success event matched by our reference. totalCycles is ignored: Checkout has no parameter for it.
+    const session = await this.openSession('subscription', input, { line_items: [{ price: input.planRef, quantity: 1 }] });
+    // No providerRef: the subscription only exists after payment, and is adopted from the first success
+    // event that carries our reference. totalCycles is ignored: Checkout has no parameter for it.
     return { instruction: { kind: 'redirect', url: session.url ?? '' } };
   }
 
@@ -253,7 +232,7 @@ export class StripeProvider extends BasePaymentProvider {
       items?: { data?: { current_period_start?: number; current_period_end?: number }[] };
     }>('GET', `/v1/subscriptions/${providerRef}`);
     const result: SubscriptionStatusResult = { status: mapSubscriptionStatus(sub.status) };
-    const item = sub.items?.data?.[0]; // period only on items (E5.5)
+    const item = sub.items?.data?.[0]; // the period is only on items
     if (item?.current_period_start != null) result.currentPeriodStart = new Date(item.current_period_start * 1000);
     if (item?.current_period_end != null) result.currentPeriodEnd = new Date(item.current_period_end * 1000);
     return result;
@@ -264,16 +243,10 @@ export class StripeProvider extends BasePaymentProvider {
       await this.request('POST', `/v1/subscriptions/${providerRef}`, { cancel_at_period_end: true });
       return;
     }
-    try {
-      await this.request('DELETE', `/v1/subscriptions/${providerRef}`);
-    } catch (e) {
-      const err = e as { statusCode?: number; code?: string };
-      if (err.statusCode === 404 && err.code === 'resource_missing') return; // already canceled (E7.3)
-      throw e;
-    }
+    await this.remove(`/v1/subscriptions/${providerRef}`);
   }
 
-  /** invoice id → PaymentIntent, so a refund (which names pi_…) can match a charge row recorded by in_… (D3). */
+  /** invoice id → PaymentIntent, so a refund (which names pi_…) can match a charge row recorded by in_…. */
   async resolveChargeRef(paymentRef: string): Promise<string | null> {
     if (!paymentRef.startsWith('in_')) return null;
     try {
@@ -287,11 +260,11 @@ export class StripeProvider extends BasePaymentProvider {
     }
   }
 
-  /** Coupons are created lazily on first use and never deleted (E-S5 — deleting breaks open sessions). */
+  /** Created lazily on first use and never deleted: deleting a coupon breaks sessions that are still open. */
   protected async doCreateDiscount(input: DiscountInput): Promise<{ providerRef: string; code: string }> {
     const body: Record<string, unknown> = {
       name: input.name ?? input.code,
-      duration: input.duration === 'repeating' ? 'repeating' : input.duration, // once | forever pass through
+      duration: input.duration,
       metadata: { folio_discount: input.discountId },
     };
     if (input.type === 'percentage') {
@@ -305,22 +278,20 @@ export class StripeProvider extends BasePaymentProvider {
     }
     const coupon = await this.request<{ id?: string }>(
       'POST', '/v1/coupons', body,
-      `folio:discount:${input.discountId}:${input.scope}`,
+      ['folio:discount', input.discountId, input.scope, input.replaces].filter(Boolean).join(':'),
     );
     return { providerRef: coupon.id ?? '', code: input.code };
   }
 
-  /** E-S7 probe: POST an invalid coupon — 4O3 means the key lacks Coupons Write, 4OO means it has it. */
-  async checkCouponsPermission(): Promise<{ ok: boolean; detail?: string }> {
+  /** Posts an invalid coupon: 403 = the key lacks Coupons Write, 400 = it has it. Creates nothing. */
+  protected async doCheckDiscountsAllowed(): Promise<{ ok: boolean; detail?: string }> {
     try {
       await this.request('POST', '/v1/coupons', { percent_off: 0, duration: 'once' });
       return { ok: true };
     } catch (e) {
-      const err = e as { statusCode?: number; code?: string; error?: { description?: string } };
-      if (err.statusCode === 403 && err.code === 'more_permissions_required') {
-        return { ok: false, detail: err.error?.description ?? "Missing 'Coupons' Write (coupon_write)" };
-      }
-      return { ok: true }; // validation failure — permission present
+      const { statusCode, message } = readProviderFailure(e);
+      if (statusCode === undefined || statusCode >= 500) throw e;
+      return statusCode === 403 ? { ok: false, detail: message } : { ok: true };
     }
   }
 
@@ -344,14 +315,14 @@ export class StripeProvider extends BasePaymentProvider {
     const created = await this.request<StripeWebhookEndpoint>('POST', '/v1/webhook_endpoints', {
       url: input.url,
       enabled_events: input.events,
-      api_version: STRIPE_VERSION, // events render in this version, not the account default (E3.1)
+      api_version: STRIPE_VERSION, // events render in this version, not the account default
       description: 'Folio payments',
     });
     return { ...toProviderWebhook(created), secret: created.secret };
   }
 
   protected async doUpdateWebhook(id: string, input: WebhookInput & { active: boolean }): Promise<ProviderWebhook> {
-    // Stripe sets the secret itself — input.secret is ignored (same as Dodo)
+    // Stripe sets the secret itself — input.secret is ignored
     const res = await this.request<StripeWebhookEndpoint>('POST', `/v1/webhook_endpoints/${id}`, {
       url: input.url,
       enabled_events: input.events,
@@ -361,12 +332,6 @@ export class StripeProvider extends BasePaymentProvider {
   }
 
   protected async doDeleteWebhook(id: string): Promise<void> {
-    try {
-      await this.request('DELETE', `/v1/webhook_endpoints/${id}`);
-    } catch (e) {
-      const err = e as { statusCode?: number; code?: string };
-      if (err.statusCode === 404 && err.code === 'resource_missing') return; // already gone (E3.7)
-      throw e;
-    }
+    await this.remove(`/v1/webhook_endpoints/${id}`);
   }
 }

@@ -1,5 +1,3 @@
-// Dodo Payments — registered 2026-11-14 (IMPL-DODO §2, Step 2).
-// A feature flips to supported: true only in the step that implements it.
 import { defineManifest } from '../../contracts/manifest';
 
 const OFF = { supported: false } as const;
@@ -7,14 +5,14 @@ const OFF = { supported: false } as const;
 export const DODO_MANIFEST = defineManifest({
   key: 'dodo',
   brand: { name: 'Dodo Payments', docsUrl: 'https://docs.dodopayments.com' },
-  audiences: ['platform'], // BYOP needs Folio-side changes first (provider-generated webhook secret) — see IMPL-DODO §1.11
+  audiences: ['platform'], // BYOP: add 'project' and providerSet: ['webhookSecret'] in credentials.ts, then run the research checklist
   features: {
     'credentials.verify': { supported: true },            // GET /products (list_products_handler)
     'webhook.verify': { supported: true },                // Standard Webhooks headers, HMAC-SHA256
     'checkout.one_time': { supported: true },             // POST /checkouts (create_session) with a one-time product
     'checkout.custom_amount': { supported: true },        // product_cart[].amount on a pay_what_you_want product — below the product price → 422
     'checkout.client_confirmation': OFF,                  // return URL params (payment_id, status) are unsigned
-    'payment.read': { supported: true },                  // GET /checkouts/{id} → payment_id + payment_status (E2.3)
+    'payment.read': { supported: true },                  // GET /checkouts/{id} → payment_id + payment_status
     'subscription_plan.create': { supported: true },      // POST /products with recurring_price
     'subscription_plan.update': { supported: true },      // PATCH /products/{id}
     'subscription_plan.disable': { supported: true },     // DELETE /products/{id} = archive (reversible via unarchive)
@@ -44,6 +42,7 @@ export const DODO_MANIFEST = defineManifest({
     'webhook.disable': { supported: true },               // PATCH /webhooks/{id} { disabled: true }
     'webhook.delete': { supported: true },                // DELETE /webhooks/{id}
     'account.subscriptions_check': OFF,                   // no documented account capability check
+    'account.discounts_check': OFF,                       // keys are not scoped
   },
   facts: { merchantOfRecord: true },
   coverage: [
@@ -67,7 +66,7 @@ export const DODO_MANIFEST = defineManifest({
       'subscription.expired',
       'refund.succeeded',
       'refund.failed',
-      // subscription.failed is not subscribed: a failed attempt doesn't end the checkout session (IMPL-DODO §1.4)
+      // subscription.failed is not subscribed: a failed attempt doesn't end the checkout session
     ],
   },
 });

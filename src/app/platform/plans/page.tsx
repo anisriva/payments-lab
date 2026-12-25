@@ -3,15 +3,8 @@ import { Suspense } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { parseEnumParam, parsePositivePage } from '@/lib/common/helpers/url-parsers';
 import { PlanPricesSection, CreditRatesSection } from '@/components/platform/catalog/sections';
+import { PLATFORM_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const PLATFORM_TABS = [
-  { href: '/platform/checkout/auto', label: 'Checkout' },
-  { href: '/platform/plans', label: 'Plans & credits' },
-  { href: '/platform/providers', label: 'Providers' },
-  { href: '/platform/rubric', label: 'Rubric' },
-  { href: '/platform/events', label: 'Events' },
-  { href: '/platform/discounts', label: 'Discounts' },
-];
 
 const SECTIONS = ['plan-prices', 'credit-rates'] as const;
 
@@ -28,7 +21,7 @@ export default async function PlansPage({ searchParams }: { searchParams: Promis
       </div>
       <LinkTabs items={SECTIONS.map((s) => ({ href: `/platform/plans?section=${s}`, label: s === 'plan-prices' ? 'Plan prices' : 'Credit rates' }))} />
       <Suspense key={`${section}-${page}`} fallback={<Skeleton className="h-64" />}>
-        {section === 'plan-prices' ? <PlanPricesSection page={page} /> : <CreditRatesSection page={page} />}
+        {section === 'plan-prices' ? <PlanPricesSection page={page} /> : <CreditRatesSection />}
       </Suspense>
     </div>
   );

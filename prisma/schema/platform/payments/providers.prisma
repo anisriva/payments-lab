@@ -1,0 +1,35 @@
+// Which providers the platform uses, and what they told us. Credentials live in env.
+
+model PlatformProviderRule {
+  provider            PaymentProvider @id
+  isEnabled           Boolean         @default(true)
+  priority            Int             @default(100)
+  receiverCountries   String[]
+  payerCountries      String[]
+  currencies          String[]
+  webhookRef          String?
+  webhookRegisteredAt DateTime?
+  webhookError        String?
+  validationReport    Json?
+  validatedAt         DateTime?
+  updatedAt           DateTime        @updatedAt
+
+  @@map("platform_provider_rules")
+}
+
+model PlatformProviderEvent {
+  id              String          @id @default(uuid())
+  provider        PaymentProvider
+  providerEventId String
+  eventType       String          @db.VarChar(100)
+  headers         Json
+  rawBody         String          @db.Text
+  processedAt     DateTime?
+  note            String?
+  error           String?
+  receivedAt      DateTime        @default(now())
+
+  @@unique([provider, providerEventId])
+  @@index([receivedAt])
+  @@map("platform_provider_events")
+}

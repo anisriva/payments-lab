@@ -1,7 +1,6 @@
 import type {
   BillingMode,
   PaymentEnvironment,
-  PaymentKind,
   PaymentProvider,
   PaymentStatus,
   Prisma,
@@ -44,17 +43,6 @@ export interface PlatformSubscriptionCreateInput {
   status?: SubscriptionStatus;
 }
 
-export interface PlatformSubscriptionUpdateInput {
-  providerSubscriptionId?: string | null;
-  status?: SubscriptionStatus;
-  currentPeriodStart?: Date | null;
-  currentPeriodEnd?: Date | null;
-  cancelAtPeriodEnd?: boolean;
-  canceledAt?: Date | null;
-  trialEnd?: Date | null;
-  failureReason?: string | null;
-}
-
 export interface PlatformSubscriptionListOptions {
   pagination?: PaginationInput;
   sort?: SortOptions;
@@ -80,33 +68,10 @@ export interface PlatformOrderCreateInput {
   paidAt?: Date | null;
 }
 
-export interface PlatformOrderUpdateInput {
-  providerOrderId?: string | null;
-  providerPaymentId?: string | null;
-  status?: PaymentStatus;
-  failureReason?: string | null;
-  paidAt?: Date | null;
-  fulfilledAt?: Date | null;
-}
-
 export interface PlatformOrderListOptions {
   pagination?: PaginationInput;
   sort?: SortOptions;
   filters?: { provider?: PaymentProvider; projectId?: string };
-}
-
-export interface PlatformPaymentCreateInput {
-  kind: PaymentKind;
-  projectId?: string | null;
-  provider: PaymentProvider;
-  environment: PaymentEnvironment;
-  providerPaymentId: string;
-  providerChargeRef?: string | null;
-  refundOfPaymentId?: string | null;
-  amount: number;
-  currencyCode: string;
-  platformOrderId?: string | null;
-  platformSubscriptionId?: string | null;
 }
 
 export interface PlatformPaymentListOptions {

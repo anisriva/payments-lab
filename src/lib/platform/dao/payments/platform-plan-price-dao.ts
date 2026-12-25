@@ -1,7 +1,7 @@
 import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
-import type { PrismaClient, PlatformPlanPrice, BillingMode, Prisma } from '@/generated/prisma';
+import type { PrismaClient, PlatformPlan, PlatformPlanPrice, BillingMode, Prisma } from '@/generated/prisma';
 import type { PlatformPlanPriceCreateInput, PlatformPlanPriceUpdateInput, PlatformPlanPriceListOptions } from './types';
 
 const include = { plan: true, market: true } satisfies Prisma.PlatformPlanPriceInclude;
@@ -12,6 +12,11 @@ export class PlatformPlanPriceDAO {
 
   async findById(id: string): Promise<PlatformPlanPriceWithRefs | null> {
     return this.prisma.platformPlanPrice.findUnique({ where: { id }, include });
+  }
+
+  /** Every price of a plan: they share its name. */
+  async listForPlan(planId: string): Promise<PlatformPlanPrice[]> {
+    return this.prisma.platformPlanPrice.findMany({ where: { planId } });
   }
 
   async listActive(options: { pagination?: { page: number; limit: number } } = {}): Promise<PaginationResult<PlatformPlanPriceWithRefs>> {
@@ -75,6 +80,27 @@ export class PlatformPlanPriceDAO {
       });
     } catch (error) {
       throw new DatabaseException(error, 'platform plan price');
+    }
+  }
+}
+
+export class PlatformPlanDAO {
+  constructor(private prisma: PrismaClient | PrismaTransaction) {}
+
+  /** Finds the plan by key, creating it on first use. An existing plan keeps its name. */
+  async ensure(key: string, name: string): Promise<PlatformPlan> {
+    try {
+      return await this.prisma.platformPlan.upsert({ where: { key }, create: { key, name }, update: {} });
+    } catch (error) {
+      throw new DatabaseException(error, 'platform plan');
+    }
+  }
+
+  async rename(id: string, name: string): Promise<PlatformPlan> {
+    try {
+      return await this.prisma.platformPlan.update({ where: { id }, data: { name } });
+    } catch (error) {
+      throw new DatabaseException(error, 'platform plan');
     }
   }
 }

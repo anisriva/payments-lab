@@ -1,0 +1,56 @@
+@baseUrl = https://test.dodopayments.com
+@labUrl = https://payments-lab-blue.vercel.app
+# E8 — Webhook management. The secret returned by E8.3 is a credential:
+# copy it into DODO_WEBHOOK_SECRET in .env and Vercel — do NOT paste it into chat.
+
+### E8.1 — list endpoints → record the response shape (data[], done, iterator)
+GET {{baseUrl}}/webhooks?limit=50
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+
+
+### E8.1.0 — list endpoints → record the response shape (data[], done, iterator)
+# @name webHook
+GET {{baseUrl}}/webhooks/{{webHook.response.body.$.id}}
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+
+### E8.2 — create the lab's platform endpoint, filtered to the events we map
+# Record the response (is there any secret field? expected: no).
+# @name hook
+POST {{baseUrl}}/webhooks
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{
+  "url": "{{labUrl}}/api/webhooks/platform/dodo",
+  "description": "Payments Lab — platform",
+  "filter_types": [
+    "payment.succeeded", "payment.failed",
+    "subscription.active", "subscription.renewed", "subscription.on_hold", "subscription.past_due",
+    "subscription.cancelled", "subscription.failed", "subscription.expired"
+  ]
+}
+
+### E8.3 — read the signing secret → record ONLY whether it starts with "whsec_" (never the value)
+GET {{baseUrl}}/webhooks/{{hook.response.body.$.id}}/secret
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+
+### E8.4 — disable → record status + disabled flag
+PATCH {{baseUrl}}/webhooks/{{hook.response.body.$.id}}
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{ "disabled": true }
+
+### E8.5 — re-enable (keep it for the build)
+PATCH {{baseUrl}}/webhooks/{{hook.response.body.$.id}}
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{ "disabled": false }
+
+# E9 — after E2/E5 have run: open Dashboard → Developer → Webhooks → this endpoint → Logs.
+# The lab returns 404 for /api/webhooks/platform/dodo until the adapter exists — that's expected;
+# the attempts are still logged. For each of payment.succeeded (one-time), payment.succeeded (subscription),
+# subscription.active, subscription.cancelled: copy the REQUEST BODY and the header NAMES (webhook-id,
+# webhook-timestamp, webhook-signature) — values of webhook-signature are fine to omit.
+# Then press "Replay" on one of them and record whether the new attempt carries the SAME webhook-id.

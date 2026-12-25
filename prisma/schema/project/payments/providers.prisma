@@ -1,0 +1,61 @@
+// The creator's own provider accounts (BYOP), and what the providers told us.
+
+// The service ALWAYS sets `id` explicitly (it is the encryption AAD).
+model ProjectPaymentConnection {
+  id                  String             @id @default(uuid())
+  projectId           String
+  provider            PaymentProvider
+  environment         PaymentEnvironment
+  credentialsEnc      String             @db.Text
+  displayHint         String             @db.VarChar(64)
+  isEnabled           Boolean            @default(true)
+  verifiedAt          DateTime?
+  webhookRef          String?
+  webhookActive       Boolean?
+  webhookRegisteredAt DateTime?
+  webhookError        String?
+  validationReport    Json?
+  validatedAt         DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  project         Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  orders          ProjectOrder[]
+  subscriptions   ProjectSubscription[]
+  providerEvents  ProjectProviderEvent[]
+
+  @@unique([projectId, provider, environment])
+  @@map("project_payment_connections")
+}
+
+model ProjectProviderRule {
+  provider          PaymentProvider @id
+  isEnabled         Boolean         @default(true)
+  priority          Int             @default(100)
+  receiverCountries String[]
+  payerCountries    String[]
+  currencies        String[]
+  updatedAt         DateTime        @updatedAt
+
+  @@map("project_provider_rules")
+}
+
+model ProjectProviderEvent {
+  id              String          @id @default(uuid())
+  provider        PaymentProvider
+  connectionId    String
+  providerEventId String
+  eventType       String          @db.VarChar(100)
+  headers         Json
+  rawBody         String          @db.Text
+  processedAt     DateTime?
+  note            String?
+  error           String?
+  receivedAt      DateTime        @default(now())
+
+  connection ProjectPaymentConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, connectionId, providerEventId])
+  @@index([receivedAt])
+  @@map("project_provider_events")
+}

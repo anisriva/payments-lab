@@ -16,5 +16,4 @@ export const RAZORPAY_CREDENTIALS = defineCredentials({
   displayHint: (c) => `${c.keyId.slice(0, 9)}••••${c.keyId.slice(-4)}`,
 });
 
-export type RazorpayCredentialsInput = z.infer<typeof input>;
 export type RazorpayCredentials = z.infer<typeof RAZORPAY_CREDENTIALS.runtime>;

@@ -1,0 +1,35 @@
+model ProjectDiscount {
+  id                       String          @id @default(uuid())
+  projectId                String
+  code                     String
+  name                     String
+  type                     DiscountType
+  value                    Int
+  currencyCode             String?         @db.Char(3)
+  duration                 DiscountDuration
+  durationCycles           Int?
+  maxRedemptions           Int?
+  maxRedemptionsPerCustomer Int?
+  startsAt                 DateTime        @default(now())
+  endsAt                   DateTime?
+  isActive                 Boolean         @default(true)
+  providerDiscountRefs     Json?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  project                  Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  prices                   ProjectDiscountPrice[]
+
+  @@unique([projectId, code])
+  @@map("project_discounts")
+}
+
+model ProjectDiscountPrice {
+  id                      String          @id @default(uuid())
+  discountId              String
+  projectOfferingPriceId  String
+
+  discount                ProjectDiscount  @relation(fields: [discountId], references: [id], onDelete: Cascade)
+
+  @@map("project_discount_prices")
+}

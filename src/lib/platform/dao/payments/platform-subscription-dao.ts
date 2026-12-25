@@ -2,7 +2,8 @@ import { paginate, PrismaTransaction } from '@/lib/common/dao';
 import { PaginationResult } from '@/types/common/pagination';
 import { DatabaseException } from '@/lib/common/exceptions';
 import type { PrismaClient, PlatformSubscription, SubscriptionStatus, Prisma } from '@/generated/prisma';
-import type { PlatformSubscriptionCreateInput, PlatformSubscriptionUpdateInput, PlatformSubscriptionListOptions } from './types';
+import type { PlatformSubscriptionCreateInput, PlatformSubscriptionListOptions } from './types';
+import type { SubscriptionStore, SubscriptionUpdate } from '@/lib/common/dao/payments/stores';
 
 const subscriptionListInclude = {
   platformPlanPrice: { include: { plan: true } },
@@ -12,22 +13,22 @@ export type PlatformSubscriptionWithPlanPrice = Prisma.PlatformSubscriptionGetPa
   include: typeof subscriptionListInclude;
 }>;
 
-export class PlatformSubscriptionDAO {
+export class PlatformSubscriptionDAO implements SubscriptionStore<PlatformSubscription> {
   constructor(private prisma: PrismaClient | PrismaTransaction) {}
 
   async findById(id: string): Promise<PlatformSubscription | null> {
     return this.prisma.platformSubscription.findUnique({ where: { id } });
   }
 
-  async findByIdWithPlanPrice(id: string): Promise<PlatformSubscriptionWithPlanPrice | null> {
-    return this.prisma.platformSubscription.findUnique({
-      where: { id },
-      include: subscriptionListInclude,
-    });
+  async findByProviderRef(ref: string): Promise<PlatformSubscription | null> {
+    return this.prisma.platformSubscription.findUnique({ where: { providerSubscriptionId: ref } });
   }
 
-  async findByProviderSubscriptionId(ref: string): Promise<PlatformSubscription | null> {
-    return this.prisma.platformSubscription.findUnique({ where: { providerSubscriptionId: ref } });
+  /** The project's base plan: at most one is not ended (partial unique index). */
+  async findLiveBasePlan(projectId: string): Promise<PlatformSubscription | null> {
+    return this.prisma.platformSubscription.findFirst({
+      where: { projectId, platformPlanPriceId: { not: null }, status: { notIn: ['canceled', 'completed'] } },
+    });
   }
 
   async create(data: PlatformSubscriptionCreateInput): Promise<PlatformSubscription> {
@@ -38,7 +39,7 @@ export class PlatformSubscriptionDAO {
     }
   }
 
-  async update(id: string, data: PlatformSubscriptionUpdateInput): Promise<PlatformSubscription> {
+  async update(id: string, data: SubscriptionUpdate): Promise<PlatformSubscription> {
     try {
       return await this.prisma.platformSubscription.update({ where: { id }, data });
     } catch (error) {
@@ -46,7 +47,7 @@ export class PlatformSubscriptionDAO {
     }
   }
 
-  async updateIfStatus(id: string, from: SubscriptionStatus[], data: PlatformSubscriptionUpdateInput): Promise<boolean> {
+  async updateIfStatus(id: string, from: SubscriptionStatus[], data: SubscriptionUpdate): Promise<boolean> {
     try {
       const { count } = await this.prisma.platformSubscription.updateMany({
         where: { id, status: { in: from } },

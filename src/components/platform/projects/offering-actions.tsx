@@ -58,7 +58,7 @@ export function OfferingActions({ projectId, offeringId, name, providerKeys = []
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
-            <AlertDialogDescription><span className="block">Only possible while the offering has no orders or subscriptions. This removes it from Payments Lab. Any plan already created in the payment provider stays there unused — providers don&apos;t allow deleting plans.{providerKeys.filter((k) => {
+            <AlertDialogDescription><span className="block">Only possible while the offering has no orders or subscriptions. This removes it here. Any plan already created in the payment provider stays there unused — providers don&apos;t allow deleting plans.{providerKeys.filter((k) => {
                   const m = isProviderKey(k) ? getClientAdapter(k).manifest : null;
                   return m && !supports(m, 'subscription_plan.disable');
                 }).map((k) => {

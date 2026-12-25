@@ -4,7 +4,7 @@
 # The sub_… from E5.5 (not secret).
 @subscriptionId = REPLACE_WITH_SUB_ID_FROM_E5
 
-# E7 — cancel at period end, then now (IMPL-STRIPE §1.5, Q7).
+# E7 — cancel at period end, then now.
 
 ### E7.1 Cancel at period end. Expect 200: "status": "active", "cancel_at_period_end": true.
 # Event expected: customer.subscription.updated (status still active) → our mapping: subscription.activated, no change.

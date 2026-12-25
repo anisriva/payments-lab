@@ -1,5 +1,5 @@
 import { supports } from './contracts/features';
-import { countryAllowed, currencyAllowed, isCovered } from './coverage';
+import { allows, isCovered } from './coverage';
 import type { ProviderManifest } from './contracts/manifest';
 import type { CheckoutMode, PaymentFlow, ProviderKey } from './contracts/provider';
 
@@ -93,7 +93,7 @@ export function explainSelection(input: SelectionInput, candidates: ProviderCand
     run(
       'enabled',
       rule !== null && rule.isEnabled,
-      rule ? 'enabled in rules' : 'enabled in rules',
+      'enabled in rules',
       rule === null ? `${name}: no rules row — disabled` : `${name}: disabled in rules`
     );
 
@@ -103,19 +103,19 @@ export function explainSelection(input: SelectionInput, candidates: ProviderCand
 
     run(
       'receiver',
-      countryAllowed(effective.receiverCountries, input.receiverCountry),
+      allows(effective.receiverCountries, input.receiverCountry),
       `${input.receiverCountry} allowed`,
       `${name}: cannot receive payments in ${input.receiverCountry}`
     );
     run(
       'payer',
-      countryAllowed(effective.payerCountries, input.payerCountry),
+      allows(effective.payerCountries, input.payerCountry),
       `${input.payerCountry} allowed`,
       `${name}: does not accept payers from ${input.payerCountry}`
     );
     run(
       'currency',
-      currencyAllowed(effective.currencies, input.currency) && coverage.covered,
+      allows(effective.currencies, input.currency) && coverage.covered,
       coverage.laneNote ? `${input.currency} covered — ${coverage.laneNote}` : `${input.currency} covered`,
       `${name}: does not cover ${input.receiverCountry}/${input.payerCountry}/${input.currency}`
     );

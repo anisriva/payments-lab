@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/common/connectors/prisma';
-import { PlatformPaymentService } from '@/lib/platform/services/payments/platform-payment-service';
+import { PlatformCatalogService } from '@/lib/platform/services/payments/platform-catalog-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
 import { coveredValues } from '@/lib/common/payments/core/coverage';
 import { supports } from '@/lib/common/payments/core/contracts/features';
@@ -7,10 +7,9 @@ import { providerKeySchema } from '@/lib/common/payments/core/contracts/manifest
 import { CountryService } from '@/lib/common/services/catalog/country-service';
 import { RubricService } from '@/lib/common/services/payments/rubric-service';
 import { isProviderKey, listManifests } from '@/lib/common/payments/core/registry.server';
-import { PLATFORM_RECEIVER_COUNTRY } from '@/lib/common/services/payments/payment-config';
+import { PLATFORM_RECEIVER_COUNTRY } from '@/lib/common/services/payments/payment-constants';
 import { parseEnumParam, parseOptionalString } from '@/lib/common/helpers/url-parsers';
 import { formatMoney } from '@/lib/common/helpers/money';
-import {} from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -25,15 +24,14 @@ import { ProviderSettingsForm } from '@/components/platform/catalog/provider-set
 import { RubricSimulatorForm } from '@/components/platform/catalog/rubric-simulator-form';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { CheckResult } from '@/lib/common/payments/core/selector';
-import {} from '@/lib/utils';
 import { PlatformProviderService } from '@/lib/platform/services/payments/platform-provider-service';
 import { ValidationChecklist } from '@/components/common/payments/validation-checklist';
-import { CopyButton } from '@/components/project/payments/copy-button';
+import { CopyButton } from '@/components/common/payments/copy-button';
 import { ValidateProviderButton } from '@/components/platform/payments/validate-provider-button';
 import type { ValidationReport } from '@/lib/common/payments/core/connection-checks';
 
 export async function PlanPricesSection({ page }: { page: number }) {
-  const service = new PlatformPaymentService(prisma);
+  const service = new PlatformCatalogService(prisma);
   const countryService = new CountryService(prisma);
   const [planPrices, markets] = await Promise.all([
     service.listPlanPricesForCatalog({ pagination: { page, limit: 10 } }),
@@ -81,17 +79,17 @@ export async function PlanPricesSection({ page }: { page: number }) {
           </TableBody>
         </Table>
         <p className="text-sm text-muted-foreground">Prices can&apos;t change after creation — deactivate and create a new one.</p>
-        <SSRPagination pathname="/catalog/plan-prices" searchParams={{}} currentPage={planPrices.meta.page} totalPages={planPrices.meta.totalPages} pageParam="page" />
+        <SSRPagination pathname="/platform/plans" searchParams={{ section: 'plan-prices' }} currentPage={planPrices.meta.page} totalPages={planPrices.meta.totalPages} pageParam="page" />
       </CardContent>
     </Card>
   );
 }
 
-export async function CreditRatesSection({ page }: { page: number }) {
-  const service = new PlatformPaymentService(prisma);
+export async function CreditRatesSection() {
+  const service = new PlatformCatalogService(prisma);
   const countryService = new CountryService(prisma);
   const [rates, currencies] = await Promise.all([
-    service.listCreditRates({ pagination: { page, limit: 10 } }),
+    service.listCreditRates(),
     countryService.listCurrencies(),
   ]);
 
@@ -107,8 +105,8 @@ export async function CreditRatesSection({ page }: { page: number }) {
             <TableRow><TableHead>Market</TableHead><TableHead>Price per credit</TableHead><TableHead>Active</TableHead><TableHead /></TableRow>
           </TableHeader>
           <TableBody>
-            {rates.data.length === 0 && <TableRow><TableCell colSpan={4} className="text-muted-foreground">No credit rates yet</TableCell></TableRow>}
-            {rates.data.map((r) => (
+            {rates.length === 0 && <TableRow><TableCell colSpan={4} className="text-muted-foreground">No credit rates yet</TableCell></TableRow>}
+            {rates.map((r) => (
               <TableRow key={r.id}>
                 <TableCell>{r.marketId.slice(0,8)}</TableCell>
                 <TableCell>{formatMoney(r.unitAmount, r.currencyCode)}</TableCell>
@@ -118,7 +116,6 @@ export async function CreditRatesSection({ page }: { page: number }) {
             ))}
           </TableBody>
         </Table>
-        <SSRPagination pathname="/catalog/credit-rates" searchParams={{}} currentPage={rates.meta.page} totalPages={rates.meta.totalPages} pageParam="page" />
       </CardContent>
     </Card>
   );
@@ -245,7 +242,7 @@ export async function ProvidersSection({ flow = 'platform' }: { flow?: 'platform
 
 const CHECK_COLUMNS = ['allowed', 'audience', 'enabled', 'receiver', 'payer', 'currency', 'subscriptions', 'available'] as const;
 
-export function CheckBadge({ check }: { check: CheckResult }) {
+function CheckBadge({ check }: { check: CheckResult }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<span />}>
@@ -258,7 +255,7 @@ export function CheckBadge({ check }: { check: CheckResult }) {
   );
 }
 
-export function ResultBadge({ result }: { result: { provider: string | null; reason: string } }) {
+function ResultBadge({ result }: { result: { provider: string | null; reason: string } }) {
   if (!result.provider) return <span className="text-muted-foreground">—</span>;
   return (
     <Tooltip>

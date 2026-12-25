@@ -6,6 +6,9 @@ import { apiFetch } from '@/lib/common/utils/api-fetch';
 
 const PENDING_TIMEOUT_MS = 120_000;
 
+/** Still waiting for the provider: orders say `pending`, subscriptions `incomplete`. */
+export const isOpenStatus = (status?: string): boolean => status === 'pending' || status === 'incomplete';
+
 export function usePaymentRecordStatus(url: string | null) {
   const [round, setRound] = useState(0);
   const [timedOut, setTimedOut] = useState(false);
@@ -13,11 +16,11 @@ export function usePaymentRecordStatus(url: string | null) {
     queryKey: ['payment-record', url],
     queryFn: () => apiFetch(url!),
     enabled: !!url,
-    refetchInterval: (q) => (q.state.data?.status === 'pending' && !timedOut ? 2000 : false),
+    refetchInterval: (q) => (isOpenStatus(q.state.data?.status) && !timedOut ? 2000 : false),
   });
 
   useEffect(() => {
-    if (query.data?.status !== 'pending' || timedOut) return;
+    if (!isOpenStatus(query.data?.status) || timedOut) return;
     const timer = setTimeout(() => setTimedOut(true), PENDING_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [query.data?.status, round, timedOut]);

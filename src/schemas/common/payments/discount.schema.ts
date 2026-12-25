@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const discountBase = {
+export const discountFields = {
   code: z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/, 'letters, numbers, dashes and underscores only'),
   name: z.string().trim().min(1).max(150),
   type: z.enum(['percentage', 'fixed_amount']),
@@ -14,7 +14,7 @@ const discountBase = {
   endsAt: z.coerce.date().optional(),
 };
 
-const discountRefine = (d: { type: string; value: number; currencyCode?: string; duration: string; durationCycles?: number }, ctx: z.RefinementCtx) => {
+export const refineDiscount = (d: { type: string; value: number; currencyCode?: string; duration: string; durationCycles?: number }, ctx: z.RefinementCtx) => {
   if (d.type === 'percentage' && d.value > 100) {
     ctx.addIssue({ code: 'custom', path: ['value'], message: 'Percentage must be ≤ 100' });
   }
@@ -27,16 +27,16 @@ const discountRefine = (d: { type: string; value: number; currencyCode?: string;
 };
 
 export const platformDiscountCreateSchema = z.object({
-  ...discountBase,
+  ...discountFields,
   platformPlanPriceIds: z.array(z.string().uuid()).optional(),
   platformOfferingPriceIds: z.array(z.string().uuid()).optional(),
-}).strict().superRefine(discountRefine);
+}).strict().superRefine(refineDiscount);
 export type PlatformDiscountCreate = z.infer<typeof platformDiscountCreateSchema>;
 
 export const projectDiscountCreateSchema = z.object({
-  ...discountBase,
+  ...discountFields,
   projectOfferingPriceIds: z.array(z.string().uuid()).optional(),
-}).strict().superRefine(discountRefine);
+}).strict().superRefine(refineDiscount);
 export type ProjectDiscountCreate = z.infer<typeof projectDiscountCreateSchema>;
 
 export const discountUpdateSchema = z.object({ isActive: z.boolean() });

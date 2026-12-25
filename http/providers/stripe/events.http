@@ -2,7 +2,7 @@
 @apiVersion = 2026-11-18.endive
 @rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
 
-# E6 — event payloads (IMPL-STRIPE §1.6, Q6). Run after E4 and E5.
+# E6 — event payloads. Run after E4 and E5.
 # Needs Events: Read on the key (add it temporarily; NOT part of Folio's permission set).
 # Caveat: /v1/events returns events in the API version they were created with (the account default),
 # while a webhook endpoint created with api_version=2026-11-18.endive receives that version.

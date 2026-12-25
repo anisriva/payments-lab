@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Schema for starting a credit purchase
  * Used by:
  * - API: /api/platform/payments/credit-purchases (POST)
- * - Hook: useStartCreditPurchase
+ * - Hook: useCheckout
  * - Form: CustomCreditsForm
  */
 export const creditPurchaseCreateSchema = z.object({

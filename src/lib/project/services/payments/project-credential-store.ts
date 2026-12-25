@@ -52,6 +52,11 @@ export class ProjectCredentialStore {
     return credentialModule.runtime.parse({ ...input, ...generated }) as Record<string, string>;
   }
 
+  /** Adds the signing secret a provider returned when its webhook was created. */
+  withWebhookSecret(provider: ProviderKey, runtime: Record<string, string>, webhookSecret: string): Record<string, string> {
+    return getCredentials(provider).runtime.parse({ ...runtime, webhookSecret }) as Record<string, string>;
+  }
+
   encrypt(connectionId: string, runtime: Record<string, string>): string {
     return encryptJson(runtime, getEncryptionKey(), connectionId);
   }

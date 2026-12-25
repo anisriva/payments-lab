@@ -12,13 +12,8 @@ import { EventSheetLoader } from '@/components/platform/payments/event-sheet-loa
 import { Suspense } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Prisma } from '@/generated/prisma';
+import { BYOP_TABS } from '@/components/common/navigation/lab-tabs';
 import { LinkTabs } from '@/components/common/navigation/link-tabs';
-const BYOP_TABS = [
-  { href: '/byop/projects', label: 'Projects' },
-  { href: '/byop/providers', label: 'Providers' },
-  { href: '/byop/rubric', label: 'Rubric' },
-  { href: '/byop/events', label: 'Events' },
-];
 
 export default async function ByopEventsPage({
   searchParams,

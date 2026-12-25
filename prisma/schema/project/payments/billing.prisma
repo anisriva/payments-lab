@@ -1,0 +1,94 @@
+// What was bought from a creator, and the money.
+
+model ProjectSubscription {
+  id                     String             @id @default(uuid())
+  projectId              String
+  projectUserId          String // LAB: the buyer's email
+  connectionId           String
+  projectOfferingPriceId String
+  buyerEmail             String             @db.VarChar(255)
+  quantity               Int                @default(1)
+  discountId             String?
+  discountAmount         Int                @default(0)
+  provider               PaymentProvider
+  environment            PaymentEnvironment
+  providerSubscriptionId String?            @unique
+  status                 SubscriptionStatus @default(incomplete)
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  canceledAt             DateTime?
+  trialEnd               DateTime?
+  failureReason          String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  project               Project                  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  projectUser           ProjectUser              @relation(fields: [projectUserId], references: [id], onDelete: Restrict)
+  connection            ProjectPaymentConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  projectOfferingPrice  ProjectOfferingPrice     @relation(fields: [projectOfferingPriceId], references: [id], onDelete: Restrict)
+  payments              ProjectPayment[]
+
+  @@index([projectId, createdAt])
+  @@map("project_subscriptions")
+}
+
+model ProjectOrder {
+  id                     String             @id @default(uuid())
+  projectId              String
+  projectUserId          String // LAB: the buyer's email
+  connectionId           String
+  projectOfferingPriceId String
+  buyerEmail             String             @db.VarChar(255)
+  quantity               Int                @default(1)
+  discountId             String?
+  discountAmount         Int                @default(0)
+  unitAmount             Int
+  amount                 Int
+  currencyCode           String             @db.Char(3)
+  provider               PaymentProvider
+  environment            PaymentEnvironment
+  providerOrderId        String?            @unique
+  providerPaymentId      String?
+  status                 PaymentStatus      @default(pending)
+  failureReason          String?
+  paidAt                 DateTime?
+  fulfilledAt            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  project               Project                  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  projectUser           ProjectUser              @relation(fields: [projectUserId], references: [id], onDelete: Restrict)
+  connection            ProjectPaymentConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  projectOfferingPrice  ProjectOfferingPrice     @relation(fields: [projectOfferingPriceId], references: [id], onDelete: Restrict)
+  payments              ProjectPayment[]
+
+  @@index([projectId, createdAt])
+  @@map("project_orders")
+}
+
+// Project money ledger: creator earnings; no GMV fee.
+model ProjectPayment {
+  id                      String             @id @default(uuid())
+  projectId               String
+  kind                    PaymentKind
+  projectSubscriptionId   String?
+  projectOrderId          String?
+  amount                  Int
+  currencyCode            String             @db.Char(3)
+  provider                PaymentProvider
+  providerPaymentId       String             @unique
+  providerChargeRef       String?
+  refundOfPaymentId       String?
+  createdAt               DateTime           @default(now())
+
+  project             Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  projectOrder        ProjectOrder?         @relation(fields: [projectOrderId], references: [id], onDelete: Restrict)
+  projectSubscription ProjectSubscription?  @relation(fields: [projectSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf            ProjectPayment?       @relation("ProjectPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds             ProjectPayment[]      @relation("ProjectPaymentRefunds")
+
+  @@index([projectId, createdAt])
+  @@index([providerChargeRef])
+  @@map("project_payments")
+}

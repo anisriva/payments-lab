@@ -13,7 +13,9 @@
     "db:studio": "prisma studio",
     "seed:static": "tsx prisma/seed/static-seed.ts",
     "seed:transactional": "tsx prisma/seed/transactional-seed.ts",
-    "db:custom-ddl": "prisma db execute --file prisma/sql/custom_ddl.sql"
+    "db:custom-ddl": "prisma db execute --file prisma/sql/custom_ddl.sql",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -51,6 +53,8 @@
     "shadcn": "^4.23.0",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
-    "typescript": "^5"
-  }
+    "typescript": "^5",
+    "vitest": "^3.2.7"
+  },
+  "description": "Reference implementation of Folio payments"
 }

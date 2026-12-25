@@ -2,7 +2,7 @@
 @apiVersion = 2026-11-18.endive
 @rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
 
-# E3 — webhook endpoint management (IMPL-STRIPE §1.6, §1.11 #1, Q3). Uses a throwaway URL; deleted at the end.
+# E3 — webhook endpoint management. Uses a throwaway URL; deleted at the end.
 # Never paste a "secret" value back — only say whether it was present and its prefix.
 
 ### E3.1 Create with a pinned api_version. Expect 200: id "we_…", "secret": "whsec_…" (present), "api_version": "2026-11-18.endive", "status": "enabled".

@@ -1,36 +1,33 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# payments-lab
 
-## Getting Started
+The working reference for payments in Folio: Razorpay, Dodo Payments and Stripe behind one interface, for two audiences.
 
-First, run the development server:
+- **Platform:** a creator pays Folio (plans, AI credits).
+- **Project (BYOP):** a buyer pays a creator, straight into the creator's own provider account.
+
+| Read | For |
+|---|---|
+| [`docs/PAYMENTS.md`](docs/PAYMENTS.md) | How it works, provider facts, what is proven, and how to move it into Folio |
+| [`docs/skills/be/12.payment-adapters.md`](docs/skills/be/12.payment-adapters.md) | Rules for backend payment code |
+| [`docs/skills/fe/9.payments-ui.md`](docs/skills/fe/9.payments-ui.md) | Rules for payment screens |
+| [`docs/skills/be/11.payment-provider-research.md`](docs/skills/be/11.payment-provider-research.md) | How to research and add a provider |
+
+## Run it
 
 ```bash
+cp .env.example .env        # fill it in
+docker compose up -d        # Postgres on 5434
+npm install
+npm run db:push && npm run db:custom-ddl && npm run seed:static && npm run seed:transactional
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Check it
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run typecheck && npm run lint
+DATABASE_URL=<a local scratch database, pushed and seeded> npm test
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The tests run every payment flow against a real database and in-memory versions of the three provider APIs. They write data, so they refuse any host but localhost.

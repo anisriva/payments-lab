@@ -1,39 +1,26 @@
 import type { PrismaClient } from '@/generated/prisma';
 import type { PrismaTransaction } from '@/lib/common/dao';
+import { ProjectOfferingDAO } from '@/lib/project/dao/payments/project-offering-dao';
+import { ProjectOrderDAO } from '@/lib/project/dao/payments/project-order-dao';
+import { ProjectSubscriptionDAO } from '@/lib/project/dao/payments/project-subscription-dao';
 
-/** Access — computed, never stored. */
+/** "May this buyer open this item?" Computed from payments on every call, never stored. */
 export class ProjectAccessService {
-  constructor(private readonly prisma: PrismaClient | PrismaTransaction) {}
+  private readonly offeringDAO: ProjectOfferingDAO;
+  private readonly orderDAO: ProjectOrderDAO;
+  private readonly subscriptionDAO: ProjectSubscriptionDAO;
 
-  /** No active offering → free; else a paid order, or a subscription that is
-   *  active/trialing or canceled-but-inside-its-paid-period. */
-  async hasAccess(args: {
-    projectId: string;
-    projectUserId: string;
-    module: string;
-    moduleItemId: string;
-  }): Promise<boolean> {
-    const { projectId, projectUserId, module, moduleItemId } = args;
-    const offering = await this.prisma.projectOffering.findFirst({
-      where: { projectId, module, moduleItemId, isActive: true },
-    });
+  constructor(prisma: PrismaClient | PrismaTransaction) {
+    this.offeringDAO = new ProjectOfferingDAO(prisma);
+    this.orderDAO = new ProjectOrderDAO(prisma);
+    this.subscriptionDAO = new ProjectSubscriptionDAO(prisma);
+  }
+
+  /** No active offering for an item means it is free. A fully refunded order no longer counts. */
+  async hasAccess(input: { projectId: string; projectUserId: string; module: string; moduleItemId: string }): Promise<boolean> {
+    const offering = await this.offeringDAO.findActiveForItem(input.projectId, input.module, input.moduleItemId);
     if (!offering) return true;
-    const now = new Date();
-    const [paidOrder, subscription] = await Promise.all([
-      this.prisma.projectOrder.findFirst({
-        where: { projectId, projectUserId, status: 'paid', projectOfferingPrice: { offeringId: offering.id } },
-      }),
-      this.prisma.projectSubscription.findFirst({
-        where: {
-          projectId, projectUserId,
-          projectOfferingPrice: { offeringId: offering.id },
-          OR: [
-            { status: { in: ['active', 'trialing'] } },
-            { status: 'canceled', currentPeriodEnd: { gt: now } },
-          ],
-        },
-      }),
-    ]);
-    return paidOrder !== null || subscription !== null;
+    return (await this.orderDAO.hasPaidFor(input.projectUserId, offering.id))
+      || (await this.subscriptionDAO.grantsAccessTo(input.projectUserId, offering.id));
   }
 }

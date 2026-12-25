@@ -25,3 +25,10 @@ export class ProviderEventNotFoundError extends Error {
     this.name = 'ProviderEventNotFoundError';
   }
 }
+
+export class PaymentNotStartedError extends Error {
+  constructor(recordId: string) {
+    super(`Payment has not been started for record: ${recordId}`);
+    this.name = 'PaymentNotStartedError';
+  }
+}

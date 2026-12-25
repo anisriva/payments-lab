@@ -1,6 +1,6 @@
 'use client';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useReprocessProviderEvent } from '@/hooks/platform/payments/use-reprocess-provider-event';
+import { useReprocessProviderEvent } from '@/hooks/common/payments/use-reprocess-provider-event';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';

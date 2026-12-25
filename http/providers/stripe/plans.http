@@ -2,7 +2,7 @@
 @apiVersion = 2026-11-18.endive
 @rak = {{$dotenv STRIPE_RESTRICTED_KEY}}
 
-# E8 — subscription plan lifecycle (IMPL-STRIPE §1.3 subscription_plan.*, §1.5, Q10).
+# E8 — subscription plan lifecycle.
 
 ### E8.1 Create. Expect "id": "price_…", "product": "prod_…", "active": true.
 # @name e8Price

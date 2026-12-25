@@ -1,8 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { BasePaymentProvider } from '../../base-provider';
 import { DODO_MANIFEST } from './manifest';
 import { DODO_CREDENTIALS, type DodoCredentials } from './credentials';
 import { toNormalizedEvent } from './events';
+import { contextMetadata, hmacSha256, isFreshTimestamp, requestJson, safeEqual } from '../../http';
 import { encodeReference } from '../../reference';
 import type {
   CredentialCheck,
@@ -18,15 +18,9 @@ import type {
   WebhookInput,
 } from '../../contracts/provider';
 import type { CheckoutStart } from '../../contracts/checkout';
-import type { NormalizedEvent, PaymentContext } from '../../contracts/events';
+import type { NormalizedEvent } from '../../contracts/events';
 
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
-
-/** PWYW one-time products found-or-created per (apiKey, sku, currency) — module-level so warm lambdas share it. */
+/** Pay-what-you-want products found or created per (API key, sku, currency). Module-level, so warm lambdas share it. */
 const ONE_TIME_PRODUCTS = new Map<string, string>();
 
 interface DodoProduct {
@@ -56,46 +50,25 @@ export class DodoProvider extends BasePaymentProvider {
       : 'https://live.dodopayments.com';
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+  private request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return requestJson<T>(`${this.baseUrl}${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${this.credentials.apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { Authorization: `Bearer ${this.credentials.apiKey}`, 'Content-Type': 'application/json' },
       ...(body !== undefined && { body: JSON.stringify(body) }),
+    }, (b) => {
+      const error = b as { message?: string; error?: string; code?: string } | null;
+      return { message: error?.message ?? error?.error, code: error?.code };
     });
-    const json = await res.json().catch(() => null);
-    if (!res.ok) {
-      const b = json as { message?: string; error?: string } | null;
-      throw { statusCode: res.status, error: { description: b?.message ?? b?.error ?? `HTTP ${res.status}` } };
-    }
-    return json as T;
   }
 
-  protected async doVerifyCredentials(): Promise<CredentialCheck> {
-    const prefix = this.environment === 'test' ? 'dodo_test_' : 'dodo_live_';
-    if (!this.credentials.apiKey.startsWith(prefix)) {
-      return {
-        valid: false,
-        reason: 'wrong_mode',
-        detail: `${this.environment} environment requires ${prefix} keys`,
-      };
-    }
-    try {
-      await this.request('GET', '/products?page_size=1');
-      return { valid: true };
-    } catch (e) {
-      const statusCode = (e as { statusCode?: unknown })?.statusCode;
-      if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
-        const detail = (e as { error?: { description?: string } })?.error?.description ?? 'Dodo rejected the credentials';
-        if (statusCode === 401 && /mode key/i.test(detail)) {
-          return { valid: false, reason: 'wrong_mode', detail };
-        }
-        return { valid: false, reason: 'invalid_credentials', detail };
-      }
-      throw e; // outages are thrown, never reported as invalid credentials
-    }
+  protected doVerifyCredentials(): Promise<CredentialCheck> {
+    const prefix = `dodo_${this.environment}_`;
+    return this.checkKey({
+      matchesMode: this.credentials.apiKey.startsWith(prefix),
+      modeHint: `${this.environment} environment requires ${prefix} keys`,
+      probe: () => this.request('GET', '/products?page_size=1'),
+      saysWrongMode: (detail) => /mode key/i.test(detail),
+    });
   }
 
   protected verifyWebhookSignature(rawBody: string, headers: Record<string, string>): boolean {
@@ -104,12 +77,10 @@ export class DodoProvider extends BasePaymentProvider {
     const signature = headers['webhook-signature'];
     if (!id || !timestamp || !signature) return false;
 
-    const ts = Number(timestamp);
-    if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+    if (!isFreshTimestamp(Number(timestamp))) return false;
 
-    if (!this.credentials.webhookSecret) return false;
     const key = Buffer.from(this.credentials.webhookSecret.replace(/^whsec_/, ''), 'base64');
-    const expected = createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest('base64');
+    const expected = hmacSha256(key, `${id}.${timestamp}.${rawBody}`, 'base64');
     return signature
       .split(' ')
       .some((entry) => entry.startsWith('v1,') && safeEqual(entry.slice(3), expected));
@@ -157,15 +128,20 @@ export class DodoProvider extends BasePaymentProvider {
 
   protected async doCreateOneTimeCheckout(input: OneTimeCheckoutInput): Promise<CheckoutStart> {
     const productId = await this.oneTimeProductId(input.context?.sku ?? 'one_time', input.amount.currency);
-    const session = await this.request<{ session_id: string; checkout_url: string }>('POST', '/checkouts', {
-      product_cart: [{ product_id: productId, quantity: 1, amount: input.amount.amountMinor }],
+    const session = await this.openCheckout(input, { product_id: productId, quantity: 1, amount: input.amount.amountMinor });
+    return { providerRef: session.session_id, instruction: { kind: 'redirect', url: session.checkout_url } };
+  }
+
+  /** One-time and recurring checkouts are the same Dodo call with a different product. */
+  private openCheckout(input: OneTimeCheckoutInput | SubscriptionCheckoutInput, item: Record<string, unknown>) {
+    return this.request<{ session_id: string; checkout_url: string }>('POST', '/checkouts', {
+      product_cart: [item],
       customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
       return_url: input.returnUrl,
       metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
       ...(input.discount ? { discount_codes: [input.discount.code] } : {}),
-      feature_flags: { allow_discount_code: false }, // codes always go through Folio, never Dodo's own field
+      feature_flags: { allow_discount_code: false }, // codes always go through us, never Dodo's own field
     });
-    return { providerRef: session.session_id, instruction: { kind: 'redirect', url: session.checkout_url } };
   }
 
   protected async doGetPaymentStatus(providerRef: string): Promise<PaymentStatusResult> {
@@ -220,17 +196,9 @@ export class DodoProvider extends BasePaymentProvider {
   }
 
   protected async doCreateSubscription(input: SubscriptionCheckoutInput): Promise<CheckoutStart> {
-    const session = await this.request<{ session_id: string; checkout_url: string }>('POST', '/checkouts', {
-      product_cart: [{ product_id: input.planRef, quantity: 1 }],
-      customer: input.buyer?.email ? { email: input.buyer.email, name: input.buyer.name } : undefined,
-      return_url: input.returnUrl,
-      metadata: { folio_ref: encodeReference(input.reference), ...contextMetadata(input.context) },
-      ...(input.discount ? { discount_codes: [input.discount.code] } : {}),
-      feature_flags: { allow_discount_code: false },
-    });
-    // No providerRef — the real sub_ id only exists after payment; services adopt it from the
-    // first success event matched by our reference (IMPL-DODO §1.11). totalCycles is ignored:
-    // the term lives on the product (subscription_period_count/interval), set at plan creation.
+    const session = await this.openCheckout(input, { product_id: input.planRef, quantity: 1 });
+    // No providerRef: the sub_ id only exists after payment, and is adopted from the first success
+    // event that carries our reference. totalCycles is ignored: the term lives on the product.
     return { instruction: { kind: 'redirect', url: session.checkout_url } };
   }
 
@@ -246,10 +214,10 @@ export class DodoProvider extends BasePaymentProvider {
     return result;
   }
 
-  /** Discounts are created lazily on first use and never deleted (rule 10). */
+  /** Created lazily on first use and never deleted. */
   protected async doCreateDiscount(input: DiscountInput): Promise<{ providerRef: string; code: string }> {
     const body: Record<string, unknown> = {
-      code: input.code.toUpperCase(), // Dodo upper-cases codes anyway (E-P1.3)
+      code: input.code.toUpperCase(), // Dodo upper-cases codes anyway
       name: input.name ?? input.code,
       ...(input.duration === 'repeating'
         ? { subscription_cycles: input.durationCycles ?? 1 }
@@ -259,11 +227,11 @@ export class DodoProvider extends BasePaymentProvider {
     };
     if (input.type === 'percentage') {
       body.type = 'percentage';
-      body.amount = input.value * 100; // basis points (E-P1)
+      body.amount = input.value * 100; // basis points
     } else {
       body.type = 'flat';
-      body.amount = input.value; // required alongside currency_options (E-P4 re-run body)
-      body.currency_options = [{ // required — 422 DISCOUNT_CURRENCY_OPTION_INVALID without it (E-P4)
+      body.amount = input.value; // required alongside currency_options
+      body.currency_options = [{ // 422 DISCOUNT_CURRENCY_OPTION_INVALID without it
         currency: input.currency?.toUpperCase(), is_default: true, max_amount_possible: input.value,
       }];
     }
@@ -337,12 +305,4 @@ function mapSubscriptionStatus(status?: string): SubscriptionStatus {
     default: // pending and anything new
       return 'incomplete';
   }
-}
-
-function contextMetadata(context?: PaymentContext): Record<string, string> {
-  const metadata: Record<string, string> = {};
-  if (context?.projectId) metadata.project_id = context.projectId;
-  if (context?.platformUserId) metadata.platform_user_id = context.platformUserId;
-  if (context?.sku) metadata.sku = context.sku;
-  return metadata;
 }

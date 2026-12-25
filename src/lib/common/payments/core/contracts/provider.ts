@@ -39,6 +39,7 @@ export type ClientConfirmation =
 
 export interface OneTimeCheckoutInput {
   reference: PaymentReference;   // required — see Payment References
+  merchantName: string;          // who the buyer is paying — shown by modal checkouts
   amount: Money;
   description: string;
   returnUrl: string;             // absolute URL of our return page — redirect checkouts send the buyer back here; modal providers ignore it
@@ -55,6 +56,7 @@ export interface SubscriptionPlanInput {
 
 export interface SubscriptionCheckoutInput {
   reference: PaymentReference;   // required
+  merchantName: string;
   planRef: string;               // the provider-side plan object (createSubscriptionPlan)
   totalCycles: number;
   description: string;
@@ -73,8 +75,8 @@ export interface RefundInput {
 }
 
 export interface DiscountInput {
-  discountId: string;            // Folio discount id — metadata + idempotency
-  scope: string;                 // connectionId (BYOP) or provider key (platform) — idempotency
+  discountId: string;            // our discount id — metadata + idempotency
+  scope: string;                 // the account it is created in: connection id (project) or provider key (platform)
   code: string;
   name?: string;
   type: 'percentage' | 'fixed_amount';
@@ -83,7 +85,7 @@ export interface DiscountInput {
   duration: 'once' | 'repeating' | 'forever';
   durationCycles?: number;
   interval?: BillingInterval;    // plan interval — repeating discounts map cycles to months
-  maxRedemptions?: number;
+  replaces?: string;             // the provider discount this one replaces (it was deleted there)
 }
 
 export interface ProviderWebhook {
@@ -141,6 +143,6 @@ export interface PaymentProvider {
 
   // Account
   checkSubscriptionsAvailable?(): Promise<boolean>;
-  /** E-S7 probe — verifies Coupons Write exists without creating a coupon (Stripe only). */
-  checkCouponsPermission?(): Promise<{ ok: boolean; detail?: string }>;
+  /** Scoped keys only: may this key create discounts? Must not create anything. */
+  checkDiscountsAllowed?(): Promise<{ ok: boolean; detail?: string }>;
 }

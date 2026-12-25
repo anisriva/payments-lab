@@ -22,3 +22,16 @@ export interface CheckoutLauncher {
   confirmationSchema: z.ZodType<unknown>;
   launch(instruction: CheckoutInstruction, handlers: CheckoutHandlers): Promise<void>;
 }
+
+/** Redirect checkouts need no provider JS: send the buyer away; the return page polls our record. */
+export const REDIRECT_LAUNCHER: CheckoutLauncher = {
+  kind: 'redirect',
+  confirmationSchema: z.object({}),
+  async launch(instruction, handlers) {
+    if (instruction.kind !== 'redirect') {
+      handlers.onFailure('Unsupported checkout');
+      return;
+    }
+    window.location.assign(instruction.url);
+  },
+};

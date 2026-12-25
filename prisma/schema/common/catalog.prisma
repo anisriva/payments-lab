@@ -1,0 +1,64 @@
+// Folio already has these three models and MarketKey / BillingMode.
+// HOST APP: keep yours; only add the back-relations the payment models need.
+
+enum MarketKey {
+  TIER_1 // USA, Canada, UK, Australia, NZ
+  TIER_2 // Europe (EU + Norway, Switzerland)
+  TIER_3 // India, SEA, LATAM, Middle East
+  TIER_4 // Africa, Pakistan, Bangladesh, rest of Asia
+}
+
+enum BillingMode {
+  monthly
+  yearly
+}
+
+model Market {
+  id                  String    @id @default(uuid())
+  key                 MarketKey @unique
+  name                String    @db.VarChar(50)
+  defaultCurrencyCode String    @db.Char(3)
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  countryMarketMaps       CountryMarketMap[]
+  platformPlanPrices      PlatformPlanPrice[]
+  platformOfferingPrices  PlatformOfferingPrice[]
+  projectOfferingPrices   ProjectOfferingPrice[]
+
+  @@map("markets")
+}
+
+model Country {
+  id                    String   @id @default(uuid())
+  name                  String   @db.VarChar(100)
+  countryCode           String   @unique @db.Char(2)
+  currencyCode          String   @db.Char(3)
+  currencySymbol        String   @db.VarChar(5)
+  countryFlagEmoji      String   @db.VarChar(10)
+  countryPhoneExtension String   @db.VarChar(6)
+  nationalLanguage      String   @db.Char(2)
+  timezone              String   @db.VarChar(100)
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  countryMarketMaps CountryMarketMap[]
+
+  @@map("countries")
+}
+
+model CountryMarketMap {
+  id        String   @id @default(uuid())
+  countryId String   @unique
+  marketId  String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  country Country @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  market  Market  @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  @@map("country_market_maps")
+}

@@ -1,30 +1,17 @@
 import type { PaymentStatus, SubscriptionStatus } from '@/generated/prisma';
 
-export function canMovePayment(from: PaymentStatus, to: PaymentStatus): boolean {
-  if (from === to) return false;
-  if (from === 'refunded') return false;
-  if (from === 'paid') return to === 'refunded'; // a full refund lands after payment
-  return (from === 'pending' && (to === 'paid' || to === 'failed' || to === 'refunded')) || (from === 'failed' && to === 'paid');
-}
+/** Which statuses may move to `to`. Anything else is a duplicate or arrived out of order. */
+const PAYMENT_FROM: Record<PaymentStatus, PaymentStatus[]> = {
+  pending: [],
+  paid: ['pending', 'failed'],        // a buyer may retry after a failed attempt
+  failed: ['pending'],
+  refunded: ['pending', 'paid'],
+};
 
-export function canMoveSubscription(from: SubscriptionStatus, to: SubscriptionStatus): boolean {
-  if (from === to) return false;
-  if (from === 'canceled' || from === 'completed') return false;
-  return true;
-}
+/** Subscriptions still in play. `canceled` and `completed` are final. */
+export const LIVE_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = ['incomplete', 'trialing', 'active', 'past_due'];
 
-export const PAYMENT_STATUSES: PaymentStatus[] = ['pending', 'paid', 'failed', 'refunded'];
-export const SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
-  'incomplete', 'trialing', 'active', 'past_due', 'canceled', 'completed',
-];
-export const LIVE_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
-  'incomplete', 'trialing', 'active', 'past_due',
-];
+export const paymentFromStates = (to: PaymentStatus): PaymentStatus[] => PAYMENT_FROM[to];
 
-export function paymentFromStates(to: PaymentStatus): PaymentStatus[] {
-  return PAYMENT_STATUSES.filter((s) => canMovePayment(s, to));
-}
-
-export function subscriptionFromStates(to: SubscriptionStatus): SubscriptionStatus[] {
-  return SUBSCRIPTION_STATUSES.filter((s) => canMoveSubscription(s, to));
-}
+export const subscriptionFromStates = (to: SubscriptionStatus): SubscriptionStatus[] =>
+  LIVE_SUBSCRIPTION_STATUSES.filter((s) => s !== to);
