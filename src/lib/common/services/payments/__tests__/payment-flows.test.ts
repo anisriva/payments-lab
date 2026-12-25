@@ -235,6 +235,13 @@ describe('platform · subscriptions', () => {
     expect(active.currentPeriodEnd).toEqual(new Date(rzpPeriod.current_end * 1000));
     expect((await platformLedger({ platformSubscriptionId: sub.id })).map((p) => p.kind)).toEqual(['subscription_initial', 'subscription_renewal']);
 
+    // Razorpay also sends a plain payment event for the same charge: no second row, and no "no matching order" to worry about
+    const [{ providerPaymentId }] = await platformLedger({ platformSubscriptionId: sub.id });
+    const echo = razorpayWebhook(RZP_SECRET, 'payment.captured', { payment: { id: providerPaymentId, order_id: 'order_of_the_subscription', amount: 50000, currency: 'INR', notes: { folio_ref: `fs:${sub.id}` } } });
+    await toPlatform('razorpay', echo);
+    expect(await platformLedger({ platformSubscriptionId: sub.id })).toHaveLength(2);
+    expect((await prisma.platformProviderEvent.findFirstOrThrow({ where: { providerEventId: echo.headers['x-razorpay-event-id'] } })).note).toContain(`payment of subscription ${sub.id}`);
+
     await expect(subscribe(plan.id, projectId)).rejects.toThrow('already has');
 
     fake.objects.get(sub.providerSubscriptionId!)!.status = 'active';

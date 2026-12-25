@@ -192,7 +192,7 @@ Facts from the documentation and our own experiments (2026-11 and 2026-12). Requ
 
 - `receipt` holds at most 40 characters; our reference is 39. It also goes in `notes.folio_ref`.
 - The merchant webhook endpoints (`/v1/webhooks`) work with ordinary keys but are **undocumented**. The SDK's webhook methods are for partners.
-- `payment.captured` and `order.paid` arrive within milliseconds for one payment.
+- `payment.captured` and `order.paid` arrive within milliseconds for one payment. They also arrive for every **subscription** charge, carrying the subscription's reference; only `subscription.charged` records the money.
 - Subscriptions need a fixed number of cycles (`SUBSCRIPTION_TOTAL_CYCLES`: 12 months, 3 years) and end after them. **They do not renew beyond that.**
 - Offers exist only in the dashboard, so discounts can't be applied by API.
 - International payments need KYC and activation.
@@ -200,6 +200,7 @@ Facts from the documentation and our own experiments (2026-11 and 2026-12). Requ
 
 ### Dodo
 
+- In INR, its checkout refuses non-Indian cards (`PAYMENT_METHOD_UNSUPPORTED`). To test with 4242, switch the page to USD.
 - Accepts **digital products only**: no coaching calls, in-person services or physical goods. That is why it serves the platform and not creators.
 - Every checkout needs a product, even one-time. The adapter finds or creates one pay-what-you-want product per item and currency (`metadata.folio_sku`).
 - Products can't be deleted, only archived. The plan's term is fixed on the product; we use ten years.
@@ -240,9 +241,22 @@ Facts from the documentation and our own experiments (2026-11 and 2026-12). Requ
 | Discount one-time / subscription | ✅ / – | ✅ / ✅ | ✅ / – | ✅ / ✅ |
 | Refund full / partial | ✅ / ✅ | ✅ / ✅ | ✅ / not run | ✅ / ✅ |
 
+**Repeated on the restructured code, deployed 2026-12-25:**
+
+| | Razorpay platform | Dodo platform | Razorpay project | Stripe project |
+|---|---|---|---|---|
+| One-time with a discount code | ✅ | discount shown; refused card → order `failed`; success not run | ✅ (custom amount) | ✅ |
+| Subscribe (with a repeating code where the provider can) | ✅ | ✅ | ✅ | ✅ |
+| Abandoned checkout replaced by a new one | ✅ | ✅ | ✅ | ✅ |
+| Cancel at period end / now | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
+| Refund full / partial | ✅ / ✅ | ✅ / ✅ | ✅ / not run | ✅ / ✅ |
+| Reprocess without new rows | ✅ | ✅ | ✅ | ✅ |
+
+Also checked there: forged signatures (400) and unknown targets (404), refused codes leave the open checkout alone, a record can't be read or cancelled through another project, and the constraints exist in the database.
+
 **By the automated tests (`npm test`, 58 tests, real Postgres, in-memory provider APIs):** all flows in section 3 for both audiences, including races, retries, crash recovery, ownership and webhook status codes.
 
-**Not proven:** live mode; real renewals on Razorpay and Dodo; the restructured code against the real providers (repeat the smoke test in section 7 after deploying it).
+**Not proven:** live mode; real renewals on Razorpay and Dodo; a successful Dodo one-time payment on the restructured code (Dodo's first subscription payment passed).
 
 ### Behaviour changed on 2026-12-25
 
@@ -352,7 +366,6 @@ Smoke test after each deploy: one payment and one refund per provider; reprocess
 - [ ] Connect a creator Razorpay account that has never touched Arkimidi, on a fresh project.
 - [ ] Reconnecting a project with keys of a **different** provider account keeps the old account's plan refs, and its subscriptions can no longer be managed. Refuse it, or clear the refs.
 - [ ] Prices created by the seed have no provider plan until first used.
-- [ ] The 41 platform Razorpay events of 11 Nov – 19 Dec noted "no matching": confirm none was a real payment.
 - [ ] Dodo payouts to an Indian LLP: currency and fees. Adaptive Currency: keep or switch off.
 
 **Known limits, accepted**
@@ -361,6 +374,7 @@ Smoke test after each deploy: one payment and one refund per provider; reprocess
 - A project buyer who pays two checkouts of the same subscription has two running (the platform prevents this).
 
 **Later**
+- [ ] Checkout calls take 2–7 s on the lab: functions run in Mumbai (`bom1`), the database is in Singapore, and one call makes several queries in a row. Put them in the same region
 - [ ] Refund button (`refund.create`; Stripe keys already allow it)
 - [ ] PayPal: webhook verification needs a network call, so `verifyWebhookSignature` must become async first
 - [ ] Paid-customer seats as a recurring platform offering
