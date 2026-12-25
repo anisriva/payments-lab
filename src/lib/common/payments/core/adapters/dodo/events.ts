@@ -9,11 +9,15 @@ interface DodoServicePeriod {
 
 interface DodoEventData {
   payment_id?: string;
+  refund_id?: string;
   checkout_session_id?: string;
   subscription_id?: string | null;
   settlement_amount?: number;
   settlement_tax?: number;
   settlement_currency?: string;
+  amount?: number;
+  currency?: string;
+  is_partial?: boolean;
   previous_billing_date?: string;
   next_billing_date?: string;
   service_periods?: DodoServicePeriod[];
@@ -104,6 +108,14 @@ export function toNormalizedEvent(payload: unknown, headers: Record<string, stri
     case 'subscription.expired':
       event.type = 'subscription.completed';
       event.subscriptionRef = data.subscription_id ?? undefined;
+      break;
+    case 'refund.succeeded':
+      event.type = 'payment.refunded';
+      event.paymentId = data.payment_id;
+      event.refundRef = data.refund_id;
+      event.refundAmountMinor = data.amount;
+      event.refundCurrency = data.currency;
+      event.isFull = data.is_partial === undefined ? undefined : !data.is_partial;
       break;
     default: // subscription.failed and everything else — a failed attempt is not the end of the session
       event.type = 'ignored';

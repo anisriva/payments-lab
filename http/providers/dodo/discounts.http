@@ -1,0 +1,79 @@
+@baseUrl = https://test.dodopayments.com
+@key = {{$dotenv DODO_API_KEY}}
+@oneTimeProduct = {{$dotenv DODO_TEST_ONE_TIME_PRODUCT_ID}}
+@subProduct = {{$dotenv DODO_TEST_SUB_PRODUCT_ID}}
+@returnUrl = https://payments-lab-blue.vercel.app/checkout/return
+
+### E-P1.1 Create a percentage discount, amount = 20
+# Question: is amount a percent (20 = 20%) or basis points (2000 = 20%)? Read the response and the dashboard.
+# Copy discount_id → @discountId
+POST {{baseUrl}}/discounts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "type": "percentage", "amount": 20, "code": "FOLIOEP1A", "name": "Folio E-P1 20" }
+
+### E-P1.2 Same with amount = 2000
+# If E-P1.1 shows 0.2% in the dashboard, this one is 20% → basis points. Copy the one that is 20% → @discountId
+POST {{baseUrl}}/discounts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "type": "percentage", "amount": 2000, "code": "FOLIOEP1B", "name": "Folio E-P1 2000" }
+
+@discountId = PASTE_DISCOUNT_ID
+@discountCode = PASTE_ITS_CODE
+
+### E-P1.3 Code rules: lowercase, 17 chars
+# Expect 4xx (≤ 16 chars) — record message; does Dodo upper-case codes?
+POST {{baseUrl}}/discounts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "type": "percentage", "amount": 20, "code": "folio-seventeen-1" }
+
+### E-P1.4 Recurring discount for 3 cycles
+POST {{baseUrl}}/discounts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "type": "percentage", "amount": 20, "code": "FOLIOEP1C", "subscription_cycles": 3, "name": "Folio E-P1 3 cycles" }
+
+### E-P2.1 One-time checkout with the code, Dodo's own field hidden
+# Open checkout_url, complete with a test success. Record: price shown, and in payment.succeeded
+# total_amount, settlement_amount, settlement_tax, discounts / discount_ids.
+POST {{baseUrl}}/checkouts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "product_cart": [ { "product_id": "{{oneTimeProduct}}", "quantity": 1 } ], "discount_codes": ["{{discountCode}}"], "feature_flags": { "allow_discount_code": false }, "customer": { "email": "e-p2@test.com" }, "return_url": "{{returnUrl}}" }
+
+### E-P2.2 Subscription checkout with the 3-cycle code (FOLIOEP1C)
+# Complete it. Record the first charge amount; subscription.discounts[].cycles_remaining.
+POST {{baseUrl}}/checkouts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "product_cart": [ { "product_id": "{{subProduct}}", "quantity": 1 } ], "discount_codes": ["FOLIOEP1C"], "feature_flags": { "allow_discount_code": false }, "customer": { "email": "e-p2@test.com" }, "return_url": "{{returnUrl}}" }
+
+### E-P2.3 Invalid code
+# Expect 4xx — record status + message (what Folio shows if a Dodo discount was deleted under it)
+POST {{baseUrl}}/checkouts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "product_cart": [ { "product_id": "{{oneTimeProduct}}", "quantity": 1 } ], "discount_codes": ["NOSUCHCODE"], "return_url": "{{returnUrl}}" }
+
+### E-P3 Delete the discount
+# Expect 2xx. Then GET the subscription from E-P2.2: does it keep the discount?
+DELETE {{baseUrl}}/discounts/{{discountId}}
+Authorization: Bearer {{key}}
+
+### E-P4 Flat discount: what unit/currency is `amount`? (product priced in USD, buyer sees INR)
+# Create amount=100, then open a checkout with it (reuse E-P2.1 with "FOLIOEP4").
+# Does the page take $1.00 off (USD cents) or ₹1.00 (INR paise)? Record discounts[] in payment.succeeded.
+POST {{baseUrl}}/discounts
+Authorization: Bearer {{key}}
+Content-Type: application/json
+
+{ "type": "flat", "amount": 100, "code": "FOLIOEP4", "name": "Folio E-P4 flat 100" }

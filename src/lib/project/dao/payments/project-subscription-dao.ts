@@ -63,6 +63,12 @@ export class ProjectSubscriptionDAO {
     }
   }
 
+  async listIncompleteForOfferingPrice(projectId: string, buyerEmail: string, offeringPriceId: string): Promise<ProjectSubscription[]> {
+    return await this.prisma.projectSubscription.findMany({
+      where: { projectId, buyerEmail, projectOfferingPriceId: offeringPriceId, status: 'incomplete' },
+    });
+  }
+
   async existsForOffering(offeringId: string): Promise<boolean> {
     const count = await this.prisma.projectSubscription.count({
       where: { projectOfferingPrice: { offeringId } },

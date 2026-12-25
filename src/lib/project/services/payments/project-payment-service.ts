@@ -5,9 +5,14 @@ import { ProjectDAO } from '@/lib/platform/dao/projects/project-dao';
 import { ProjectOfferingDAO } from '@/lib/project/dao/payments/project-offering-dao';
 import { ProjectOfferingPriceDAO } from '@/lib/project/dao/payments/project-offering-price-dao';
 import { ProjectPaymentDAO } from '@/lib/project/dao/payments/project-payment-dao';
+import { ProjectProviderEventDAO } from '@/lib/project/dao/payments/project-provider-event-dao';
 import { ProjectOrderDAO } from '@/lib/project/dao/payments/project-order-dao';
 import { ProjectSubscriptionDAO } from '@/lib/project/dao/payments/project-subscription-dao';
 import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-payment-connection-dao';
+import { ProjectDiscountDAO, type ProjectDiscountCreateInput } from '@/lib/project/dao/payments/project-discount-dao';
+import { assertDiscountUsable, normalizeDiscountCode, providerDiscountMissing } from '@/lib/common/services/payments/discount-rules';
+import { UniqueConstraintException } from '@/lib/common/exceptions';
+import type { PaymentProvider as ProviderAdapter, BillingInterval } from '@/lib/common/payments/core/contracts/provider';
 import { ProjectPaymentConnectionService } from './project-payment-connection-service';
 import { ensurePlanRef, readPlanRef } from '@/lib/common/services/payments/provider-plan-service';
 import { ProviderRulesService } from '@/lib/common/services/payments/provider-rules-service';
@@ -23,7 +28,8 @@ import { checkoutReturnUrl } from '@/lib/common/services/payments/payment-config
 import { getPaymentEnvironment } from '@/config/payments/env';
 import { currencyAllowed } from '@/lib/common/payments/core/coverage';
 import { supports } from '@/lib/common/payments/core/contracts/features';
-import { InvalidPaymentSignatureError, PaymentCapabilityNotSupportedError } from '@/lib/common/payments/core/errors';
+import { getManifest } from '@/lib/common/payments/core/registry.server';
+import { InvalidPaymentSignatureError, PaymentCapabilityNotSupportedError, PaymentValidationError } from '@/lib/common/payments/core/errors';
 import type { CheckoutInstruction } from '@/lib/common/payments/core/contracts/checkout';
 import type { NormalizedEvent } from '@/lib/common/payments/core/contracts/events';
 import type { PaginationInput } from '@/types/common/pagination';
@@ -41,15 +47,18 @@ import {
   ProjectSubscriptionNotFoundError,
 } from './errors';
 import { PaymentNotStartedError } from '@/lib/platform/services/payments/errors';
+import { log } from '@/lib/common/utils';
 
 export class ProjectPaymentService {
   private projectDAO: ProjectDAO;
   private offeringDAO: ProjectOfferingDAO;
   private offeringPriceDAO: ProjectOfferingPriceDAO;
   private paymentDAO: ProjectPaymentDAO;
+  private eventDAO: ProjectProviderEventDAO;
   private orderDAO: ProjectOrderDAO;
   private subscriptionDAO: ProjectSubscriptionDAO;
   private connectionDAO: ProjectPaymentConnectionDAO;
+  private discountDAO: ProjectDiscountDAO;
   private connectionService: ProjectPaymentConnectionService;
   private providerRulesService: ProviderRulesService;
   private countryService: CountryService;
@@ -59,9 +68,11 @@ export class ProjectPaymentService {
     this.offeringDAO = new ProjectOfferingDAO(prisma);
     this.offeringPriceDAO = new ProjectOfferingPriceDAO(prisma);
     this.paymentDAO = new ProjectPaymentDAO(prisma);
+    this.eventDAO = new ProjectProviderEventDAO(prisma);
     this.orderDAO = new ProjectOrderDAO(prisma);
     this.subscriptionDAO = new ProjectSubscriptionDAO(prisma);
     this.connectionDAO = new ProjectPaymentConnectionDAO(prisma);
+    this.discountDAO = new ProjectDiscountDAO(prisma);
     this.connectionService = new ProjectPaymentConnectionService(prisma);
     this.providerRulesService = new ProviderRulesService(prisma);
     this.countryService = new CountryService(prisma);
@@ -76,20 +87,31 @@ export class ProjectPaymentService {
   }
 
   async listOfferingsForSetup(projectId: string, pagination?: PaginationInput) {
-    const result = await this.offeringDAO.listByProject(projectId, { pagination });
-    const connections = await this.connectionDAO.listEnabledByProject(projectId);
+    const [result, connections] = await Promise.all([
+      this.offeringDAO.listByProject(projectId, { pagination }),
+      this.connectionDAO.listAllByProject(projectId),
+    ]);
     const byId = new Map(connections.map((c) => [c.id, c.provider]));
-    const prices = await Promise.all(result.data.map((o) => this.offeringPriceDAO.listForOffering(o.id)));
+    const allPrices = await this.offeringPriceDAO.listForOfferings(result.data.map((o) => o.id));
+    const pricesByOffering = new Map<string, typeof allPrices>();
+    for (const p of allPrices) {
+      const list = pricesByOffering.get(p.offeringId) ?? [];
+      list.push(p);
+      pricesByOffering.set(p.offeringId, list);
+    }
     return {
       ...result,
-      data: result.data.map((o, i) => ({
-        ...o,
-        prices: prices[i],
-        providerRefs: prices[i].flatMap((pr) =>
-          Object.entries((pr.providerPlanRefs ?? {}) as Record<string, string>).map(
-            ([connectionId, providerRef]) => ({ scope: connectionId, provider: byId.get(connectionId) ?? connectionId, providerRef }),
-          )),
-      })),
+      data: result.data.map((o) => {
+        const prices = pricesByOffering.get(o.id) ?? [];
+        return {
+          ...o,
+          prices,
+          providerRefs: prices.flatMap((pr) =>
+            Object.entries((pr.providerPlanRefs ?? {}) as Record<string, string>).map(
+              ([connectionId, providerRef]) => ({ scope: connectionId, provider: byId.get(connectionId) ?? connectionId, providerRef }),
+            )),
+        };
+      }),
     };
   }
 
@@ -156,7 +178,27 @@ export class ProjectPaymentService {
   ): Promise<ProjectOffering> {
     const offering = await this.offeringDAO.findById(offeringId);
     if (!offering || offering.projectId !== projectId) throw new OfferingNotFoundError(offeringId);
-    return this.offeringDAO.update(offeringId, data);
+    const updated = await this.offeringDAO.update(offeringId, data);
+
+    // Propagate the same fields to every provider plan object (name → { name }, isActive → { active }).
+    // Providers without subscription_plan.update are skipped — their manifest carries the manual step.
+    const planUpdate = {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.isActive !== undefined && { active: data.isActive }),
+    };
+    if (Object.keys(planUpdate).length > 0) {
+      for (const price of await this.offeringPriceDAO.listForOffering(offeringId)) {
+        const refs = price.providerPlanRefs;
+        if (!refs || typeof refs !== 'object') continue;
+        for (const [connectionId, ref] of Object.entries(refs as Record<string, unknown>)) {
+          if (typeof ref !== 'string' || ref.length === 0) continue;
+          const { adapter } = await this.connectionService.getAdapter(connectionId, { requireEnabled: false });
+          if (!supports(adapter.manifest, 'subscription_plan.update')) continue;
+          await adapter.updateSubscriptionPlan!(ref, planUpdate);
+        }
+      }
+    }
+    return updated;
   }
 
   async deleteOffering(projectId: string, offeringId: string): Promise<void> {
@@ -185,7 +227,139 @@ export class ProjectPaymentService {
     }
   }
 
-  async startOrder(projectId: string, input: { provider: string; offeringId: string; buyerEmail: string; amountMinor?: number }): Promise<{ recordId: string; provider: DbProvider; instruction: CheckoutInstruction }> {
+  // ── Discounts ────────────────────────────────────────────────────────────
+
+  async listDiscounts(projectId: string) {
+    return this.discountDAO.listByProject(projectId);
+  }
+
+  async createDiscount(projectId: string, input: Omit<ProjectDiscountCreateInput, 'projectId' | 'code'> & { code: string }) {
+    const normalized = normalizeDiscountCode(input.code);
+    const existing = await this.discountDAO.findByCode(projectId, normalized);
+    if (existing) throw new PaymentValidationError(`Discount code ${normalized} already exists`);
+    return this.discountDAO.create({ ...input, projectId, code: normalized });
+  }
+
+  async setDiscountActive(projectId: string, discountId: string, isActive: boolean) {
+    const discount = await this.discountDAO.findById(discountId);
+    if (!discount || discount.projectId !== projectId) throw new PaymentValidationError('Discount not found');
+    return this.discountDAO.setActive(discountId, isActive);
+  }
+
+  /**
+   * Validate a discount code against a resolved price + buyer. Throws
+   * PaymentValidationError on any rule violation; returns the discounted amounts.
+   */
+  async validateDiscount(input: {
+    projectId: string;
+    code: string;
+    provider: string;
+    priceId: string;
+    kind: 'one_time' | 'recurring';
+    currency: string;
+    amountMinor: number;
+    projectUserId?: string;
+  }) {
+    const discount = await this.discountDAO.findByCode(input.projectId, normalizeDiscountCode(input.code));
+    if (!discount) throw new PaymentValidationError(`Discount code ${input.code} is not valid`);
+    const { adapter } = await this.getActiveConnection(input.projectId, input.provider);
+    const restrictedPriceIds = discount.prices.map((p) => p.projectOfferingPriceId);
+    const [redemptions, buyerRedemptions] = await Promise.all([
+      this.discountDAO.countRedemptions(discount.id),
+      input.projectUserId ? this.discountDAO.countRedemptionsForUser(discount.id, input.projectUserId) : 0,
+    ]);
+    return assertDiscountUsable(discount, {
+      priceId: input.priceId,
+      restrictedPriceIds,
+      kind: input.kind,
+      currency: input.currency,
+      amountMinor: input.amountMinor,
+      manifest: adapter.manifest,
+      redemptions,
+      buyerRedemptions,
+    });
+  }
+
+  /** "Apply" preview — resolves the offering's market price the same way the start methods do. */
+  async previewDiscount(projectId: string, input: {
+    code: string;
+    provider: string;
+    offeringId: string;
+    buyerEmail: string;
+    amountMinor?: number;
+  }) {
+    const offering = await this.offeringDAO.findById(input.offeringId);
+    if (!offering || offering.projectId !== projectId || !offering.isActive) throw new OfferingNotFoundError(input.offeringId);
+    const project = await this.projectDAO.findById(projectId);
+    const market = project ? await this.countryService.getMarket(project.countryCode) : null;
+    const price = await this.offeringPriceDAO.resolveForMarket(offering.id, market?.id ?? null);
+    if (!price) throw new OfferingNotPurchasableError(offering.name);
+    const kind = price.priceType === 'recurring' ? 'recurring' : 'one_time';
+    let amountMinor = price.amount;
+    if (price.priceType === 'custom') {
+      if (!Number.isInteger(input.amountMinor) || input.amountMinor! < price.amount) {
+        throw new AmountBelowMinimumError(price.amount);
+      }
+      amountMinor = input.amountMinor!;
+    }
+    const user = await this.prisma.projectUser.findUnique({
+      where: { projectId_email: { projectId, email: input.buyerEmail } },
+    });
+    const v = await this.validateDiscount({
+      projectId, code: input.code, provider: input.provider, priceId: price.id,
+      kind, currency: price.currencyCode, amountMinor, projectUserId: user?.id,
+    });
+    return { code: v.discount.code, discountAmountMinor: v.discountAmountMinor, finalAmountMinor: v.finalAmountMinor, currency: price.currencyCode };
+  }
+
+  /**
+   * Lazily create the provider-side discount object for this connection and run the
+   * checkout with it. If the stored ref is gone (resource_missing at session create),
+   * recreate once and retry.
+   */
+  private async checkoutWithDiscount<T>(
+    applied: Awaited<ReturnType<ProjectPaymentService['validateDiscount']>> | null,
+    scope: string,
+    adapter: ProviderAdapter,
+    interval: BillingInterval | undefined,
+    run: (discount?: { code: string; ref?: string }) => Promise<T>,
+  ): Promise<T> {
+    if (!applied || !supports(adapter.manifest, 'discount.apply')) return run();
+    const discount = applied.discount;
+    const createRef = async () => {
+      let created;
+      try {
+        created = await adapter.createDiscount!({
+          discountId: discount.id, scope, code: discount.code, name: discount.name,
+          type: discount.type, value: discount.value, currency: discount.currencyCode ?? undefined,
+          duration: discount.duration, durationCycles: discount.durationCycles ?? undefined, interval,
+        });
+      } catch (e) {
+        const detail = (e as { error?: { description?: string } } | null)?.error?.description;
+        log(`createDiscount failed for ${discount.code} on ${scope}: ${detail ?? String(e)}`, e, 'error');
+        throw e;
+      }
+      const refs = { ...((discount.providerDiscountRefs ?? {}) as Record<string, string>), [scope]: created.providerRef };
+      await this.discountDAO.setProviderRefs(discount.id, refs);
+      return { code: discount.code, ref: created.providerRef };
+    };
+    const stored = ((discount.providerDiscountRefs ?? {}) as Record<string, string>)[scope];
+    let ref = stored ? { code: discount.code, ref: stored } : await createRef();
+    try {
+      return await run(ref);
+    } catch (e) {
+      if (!providerDiscountMissing(e)) throw e;
+      ref = await createRef(); // provider object was deleted out-of-band — recreate once
+      try {
+        return await run(ref);
+      } catch (e2) {
+        if (providerDiscountMissing(e2)) throw new PaymentValidationError('This code is no longer valid');
+        throw e2;
+      }
+    }
+  }
+
+  async startOrder(projectId: string, input: { provider: string; offeringId: string; buyerEmail: string; amountMinor?: number; discountCode?: string }): Promise<{ recordId: string; provider: DbProvider; instruction: CheckoutInstruction }> {
     const offering = await this.offeringDAO.findById(input.offeringId);
     if (!offering || offering.projectId !== projectId || !offering.isActive) throw new OfferingNotFoundError(input.offeringId);
     const market = await this.countryService.getMarket(projectId ? (await this.projectDAO.findById(projectId))!.countryCode : '');
@@ -217,27 +391,38 @@ export class ProjectPaymentService {
       create: { projectId, email: input.buyerEmail },
       update: {},
     });
+    const applied = input.discountCode
+      ? await this.validateDiscount({
+          projectId, code: input.discountCode, provider: input.provider, priceId: price.id,
+          kind: 'one_time', currency: price.currencyCode, amountMinor: unitAmount,
+          projectUserId: projectUser.id,
+        })
+      : null;
     const order = await this.orderDAO.create({
       projectId, projectUserId: projectUser.id, connectionId: connection.id,
       projectOfferingPriceId: price.id, provider: connection.provider,
       environment: getPaymentEnvironment(), buyerEmail: input.buyerEmail,
-      quantity: 1, unitAmount, amount: unitAmount, currencyCode: price.currencyCode, status: 'pending',
+      quantity: 1, unitAmount,
+      discountId: applied?.discount.id, discountAmount: applied?.discountAmountMinor ?? 0,
+      amount: applied?.finalAmountMinor ?? unitAmount, currencyCode: price.currencyCode, status: 'pending',
     });
 
     let checkout;
     try {
-      checkout = await adapter.createOneTimeCheckout!({
-        reference: { kind: 'project_order', id: order.id },
-        amount: { amountMinor: unitAmount, currency: price.currencyCode },
-        description: offering.name,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/project/${projectId}/payments/orders/${order.id}`,
-          back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
-          provider: connection.provider,
-        }),
-        buyer: { email: input.buyerEmail },
-        context: { projectId },
-      });
+      checkout = await this.checkoutWithDiscount(applied, connection.id, adapter, undefined, (d) =>
+        adapter.createOneTimeCheckout!({
+          reference: { kind: 'project_order', id: order.id },
+          amount: { amountMinor: d ? unitAmount : (applied?.finalAmountMinor ?? unitAmount), currency: price.currencyCode },
+          ...(d ? { discount: d } : {}),
+          description: offering.name,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/project/${projectId}/payments/orders/${order.id}`,
+            back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
+            provider: connection.provider,
+          }),
+          buyer: { email: input.buyerEmail },
+          context: { projectId },
+        }));
     } catch (e) {
       await this.orderDAO.update(order.id, { status: 'failed', failureReason: e instanceof Error ? e.message : 'Unknown error' });
       throw e;
@@ -248,7 +433,7 @@ export class ProjectPaymentService {
     return { recordId: order.id, provider: connection.provider, instruction: checkout.instruction };
   }
 
-  async startSubscription(projectId: string, input: { provider: string; offeringId: string; buyerEmail: string }): Promise<{ recordId: string; provider: DbProvider; instruction: CheckoutInstruction }> {
+  async startSubscription(projectId: string, input: { provider: string; offeringId: string; buyerEmail: string; discountCode?: string }): Promise<{ recordId: string; provider: DbProvider; instruction: CheckoutInstruction }> {
     const offering = await this.offeringDAO.findById(input.offeringId);
     if (!offering || offering.projectId !== projectId || !offering.isActive) throw new OfferingNotFoundError(input.offeringId);
     const project = await this.projectDAO.findById(projectId);
@@ -279,27 +464,59 @@ export class ProjectPaymentService {
       create: { projectId, email: input.buyerEmail },
       update: {},
     });
+    const applied = input.discountCode
+      ? await this.validateDiscount({
+          projectId, code: input.discountCode, provider: input.provider, priceId: price.id,
+          kind: 'recurring', currency: price.currencyCode, amountMinor: price.amount,
+          projectUserId: projectUser.id,
+        })
+      : null;
+
+    // One open checkout per buyer + offering price: earlier incomplete rows are superseded
+    for (const stale of await this.subscriptionDAO.listIncompleteForOfferingPrice(projectId, input.buyerEmail, price.id)) {
+      if (stale.providerSubscriptionId) {
+        const { adapter: staleAdapter } = await this.connectionService.getAdapter(stale.connectionId, { requireEnabled: false });
+        if (supports(staleAdapter.manifest, 'subscription.cancel')) {
+          try {
+            await staleAdapter.cancelSubscription!(stale.providerSubscriptionId, { atPeriodEnd: false });
+          } catch (e) {
+            log(`startSubscription: could not cancel superseded subscription ${stale.id}`, e, 'warn');
+          }
+        }
+      }
+      // Known edge: if the superseded checkout is paid later (e.g. left open in another
+      // tab), its activation/charge events re-activate the row — see applyEvent.
+      await this.subscriptionDAO.updateIfStatus(stale.id, ['incomplete'], {
+        status: 'canceled',
+        canceledAt: new Date(),
+        failureReason: 'Superseded by a new checkout',
+      });
+    }
+
     const subscription = await this.subscriptionDAO.create({
       projectId, projectUserId: projectUser.id, connectionId: connection.id,
       projectOfferingPriceId: price.id, provider: connection.provider, quantity: 1,
+      discountId: applied?.discount.id, discountAmount: applied?.discountAmountMinor ?? 0,
       environment: getPaymentEnvironment(), buyerEmail: input.buyerEmail, status: 'incomplete',
     });
 
     let checkout;
     try {
-      checkout = await adapter.createSubscription!({
-        reference: { kind: 'project_subscription', id: subscription.id },
-        planRef,
-        totalCycles: SUBSCRIPTION_TOTAL_CYCLES[price.billingMode!],
-        description: offering.name,
-        returnUrl: checkoutReturnUrl({
-          recordUrl: `/api/project/${projectId}/payments/subscriptions/${subscription.id}`,
-          back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
-          provider: connection.provider,
-        }),
-        buyer: { email: input.buyerEmail },
-        context: { projectId },
-      });
+      checkout = await this.checkoutWithDiscount(applied, connection.id, adapter, price.billingMode!, (d) =>
+        adapter.createSubscription!({
+          reference: { kind: 'project_subscription', id: subscription.id },
+          planRef,
+          totalCycles: SUBSCRIPTION_TOTAL_CYCLES[price.billingMode!],
+          description: offering.name,
+          returnUrl: checkoutReturnUrl({
+            recordUrl: `/api/project/${projectId}/payments/subscriptions/${subscription.id}`,
+            back: `/byop/projects/${projectId}/${connection.provider}/storefront`,
+            provider: connection.provider,
+          }),
+          buyer: { email: input.buyerEmail },
+          ...(d ? { discount: d } : {}),
+          context: { projectId },
+        }));
     } catch (e) {
       await this.subscriptionDAO.update(subscription.id, { status: 'canceled', failureReason: e instanceof Error ? e.message : 'Unknown error' });
       throw e;
@@ -411,8 +628,11 @@ export class ProjectPaymentService {
             : null;
         if (!order || order.connectionId !== connectionId) return 'no matching order';
         const to = event.type === 'payment.succeeded' ? 'paid' : 'failed';
-        const updated = await this.applyOrderStatus(order, to, event.paymentId);
+        const updated = await this.applyOrderStatus(order, to, event.paymentId, event.amount);
         return `order ${order.id} → ${updated.status}`;
+      }
+      case 'payment.refunded': {
+        return this.applyRefund(event, connectionId);
       }
       case 'subscription.activated':
       case 'subscription.charged':
@@ -462,8 +682,21 @@ export class ProjectPaymentService {
               note += ' (payment already recorded)';
             }
             if (!moved) {
-              const current = await txSubscriptionDAO.findById(sub.id);
-              note += `; status unchanged (${current?.status})`;
+              if (sub.status === 'canceled' && sub.failureReason === 'Superseded by a new checkout') {
+                await txSubscriptionDAO.updateIfStatus(sub.id, ['canceled'], {
+                  status: 'active',
+                  currentPeriodStart: event.subscriptionPeriod?.start,
+                  currentPeriodEnd: event.subscriptionPeriod?.end,
+                  canceledAt: null,
+                  cancelAtPeriodEnd: false,
+                  failureReason: `${sub.failureReason}; activated after supersede`,
+                  ...adoptedRef,
+                });
+                note += '; activated after supersede';
+              } else {
+                const current = await txSubscriptionDAO.findById(sub.id);
+                note += `; status unchanged (${current?.status})`;
+              }
             }
             return note;
           });
@@ -484,6 +717,18 @@ export class ProjectPaymentService {
           ...adoptedRef,
         });
         if (!moved) {
+          if (to === 'active' && sub.status === 'canceled' && sub.failureReason === 'Superseded by a new checkout') {
+            await this.subscriptionDAO.updateIfStatus(sub.id, ['canceled'], {
+              status: 'active',
+              currentPeriodStart: event.subscriptionPeriod?.start,
+              currentPeriodEnd: event.subscriptionPeriod?.end,
+              canceledAt: null,
+              cancelAtPeriodEnd: false,
+              failureReason: `${sub.failureReason}; activated after supersede`,
+              ...adoptedRef,
+            });
+            return `subscription ${sub.id} → active (activated after supersede)`;
+          }
           const current = await this.subscriptionDAO.findById(sub.id);
           return `subscription ${sub.id} already ${current?.status}`;
         }
@@ -494,7 +739,88 @@ export class ProjectPaymentService {
     }
   }
 
-  private async applyOrderStatus(order: ProjectOrder, to: 'pending' | 'paid' | 'failed' | 'refunded', paymentId?: string): Promise<ProjectOrder> {
+  /** Saves the adapter-resolved charge ref on a recorded payment (D3). Called by the webhook service. */
+  async setChargeRef(providerPaymentId: string, chargeRef: string): Promise<void> {
+    await this.paymentDAO.setProviderChargeRef(providerPaymentId, chargeRef);
+  }
+
+  /** payment.refunded — ledger row + order status (spec 1.3.2-5). */
+  private async applyRefund(event: NormalizedEvent, connectionId: string): Promise<string> {
+    const ref = event.paymentId;
+    if (!ref || !event.refundRef) return 'refund event without refs';
+
+    const original = await this.paymentDAO.findByProviderRef(ref);
+    if (!original) return `refund for unknown payment ${ref}`;
+
+    // BYOP scope: the refunded payment must belong to this connection
+    const owner = original.projectOrderId
+      ? (await this.orderDAO.findById(original.projectOrderId))?.connectionId
+      : original.projectSubscriptionId
+        ? (await this.subscriptionDAO.findById(original.projectSubscriptionId))?.connectionId
+        : undefined;
+    if (owner !== connectionId) return `refund for unknown payment ${ref}`;
+
+    if (await this.paymentDAO.findByProviderPaymentId(event.refundRef)) {
+      return 'refund already recorded';
+    }
+
+    // Amount (spec 1.3.2, corrected): a merchant-of-record refunds the tax-inclusive
+    // charge while our row is net of tax — always derive from the original row.
+    // Non-MoR rows hold what the buyer paid → −event amount (currency must match).
+    let amount: number | null = null;
+    if (getManifest(original.provider).facts.merchantOfRecord) {
+      if (event.isFull) {
+        amount = -original.amount;
+      } else if (event.refundAmountMinor != null) {
+        const chargedTotal = event.chargedTotalMinor ?? await this.chargedTotalFor(original.provider, original.providerPaymentId, connectionId);
+        if (chargedTotal && chargedTotal > 0) {
+          amount = -Math.round(original.amount * event.refundAmountMinor / chargedTotal);
+        }
+      }
+    } else if (event.refundCurrency === original.currencyCode && event.refundAmountMinor != null) {
+      amount = -event.refundAmountMinor;
+    }
+    if (amount === null) return `partial refund needs manual review (payment ${original.providerPaymentId})`;
+
+    try {
+      await this.paymentDAO.create({
+        projectId: original.projectId,
+        kind: 'refund',
+        provider: original.provider,
+        providerPaymentId: event.refundRef,
+        refundOfPaymentId: original.id,
+        amount,
+        currencyCode: original.currencyCode,
+        projectOrderId: original.projectOrderId,
+        projectSubscriptionId: original.projectSubscriptionId,
+      });
+    } catch (e) {
+      // refund.created + refund.updated arriving together can race past the dedupe check (T2)
+      if (e instanceof UniqueConstraintException) return 'refund already recorded';
+      throw e;
+    }
+
+    if (original.projectOrderId && (await this.paymentDAO.sumForOrder(original.projectOrderId)) <= 0) {
+      await this.orderDAO.updateIfStatus(original.projectOrderId, paymentFromStates('refunded'), { status: 'refunded' });
+    }
+    return `refund ${event.refundRef} recorded (${amount})`;
+  }
+
+  /** For a currency-mismatched partial refund (MoR): the charged total in the refund's
+   * currency is read from the stored payment.succeeded event that recorded this payment. */
+  private async chargedTotalFor(provider: DbProvider, paymentRef: string, connectionId: string): Promise<number | null> {
+    for (const row of await this.eventDAO.rawBodiesForType(provider, 'payment.succeeded', connectionId)) {
+      try {
+        const data = (JSON.parse(row.rawBody) as { data?: { payment_id?: string; total_amount?: number } }).data;
+        if (data?.payment_id === paymentRef && typeof data.total_amount === 'number') {
+          return data.total_amount;
+        }
+      } catch { /* malformed stored body — skip */ }
+    }
+    return null;
+  }
+
+  private async applyOrderStatus(order: ProjectOrder, to: 'pending' | 'paid' | 'failed' | 'refunded', paymentId?: string, amount?: { amountMinor: number; currency: string }): Promise<ProjectOrder> {
     if (!canMovePayment(order.status, to)) return order;
     if (to === 'paid') {
       return this.prisma.$transaction(async (tx) => {
@@ -507,7 +833,8 @@ export class ProjectPaymentService {
         if (paymentId && !(await txPaymentDAO.findByProviderPaymentId(paymentId))) {
           await txPaymentDAO.create({
             projectId: order.projectId, kind: 'order', provider: order.provider,
-            providerPaymentId: paymentId, amount: order.amount, currencyCode: order.currencyCode,
+            providerPaymentId: paymentId, amount: amount?.amountMinor ?? order.amount,
+            currencyCode: amount?.currency ?? order.currencyCode,
             projectOrderId: order.id,
           });
         }

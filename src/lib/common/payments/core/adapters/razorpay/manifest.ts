@@ -39,9 +39,21 @@ export const RAZORPAY_MANIFEST = defineManifest({
     'subscription.read': { supported: true },
     'subscription.cancel': { supported: true },
     'subscription.cancel_at_period_end': { supported: true },
-    'refund.create': OFF,
+    'refund.create': {
+      supported: false,
+      manual: {
+        title: 'Refunds are issued from your Razorpay dashboard',
+        steps: ['Refund the payment in Razorpay → Transactions → Payments → Refund; Folio records it automatically.'],
+      },
+    },
     'refund.read': OFF,
-    'discount.create': OFF,
+    'discount.create': {
+      supported: false,
+      manual: {
+        title: 'Discounts are applied by Folio',
+        steps: ["Razorpay offers are dashboard-only and can't be applied via API. Folio applies one-time discounts itself — it charges the discounted amount; subscriptions can't be discounted."],
+      },
+    },
     'discount.apply': OFF,
     'webhook.read': { supported: true },
     'webhook.write': { supported: true },
@@ -77,6 +89,8 @@ export const RAZORPAY_MANIFEST = defineManifest({
       'subscription.cancelled',
       'subscription.halted',
       'subscription.completed',
+      'refund.processed',
+      'refund.failed',
     ],
   },
 });

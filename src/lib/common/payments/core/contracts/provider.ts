@@ -43,7 +43,7 @@ export interface OneTimeCheckoutInput {
   description: string;
   returnUrl: string;             // absolute URL of our return page — redirect checkouts send the buyer back here; modal providers ignore it
   buyer?: { email?: string; name?: string };
-  discount?: { code: string };   // only when discount.apply is supported
+  discount?: { code: string; ref?: string };   // only when discount.apply is supported — ref = provider object id
   context?: PaymentContext;      // descriptive metadata only — never used for matching
 }
 
@@ -60,7 +60,7 @@ export interface SubscriptionCheckoutInput {
   description: string;
   returnUrl: string;             // absolute URL of our return page — redirect checkouts send the buyer back here; modal providers ignore it
   buyer?: { email?: string; name?: string };
-  discount?: { code: string };
+  discount?: { code: string; ref?: string };
   context?: PaymentContext;
 }
 
@@ -73,12 +73,16 @@ export interface RefundInput {
 }
 
 export interface DiscountInput {
+  discountId: string;            // Folio discount id — metadata + idempotency
+  scope: string;                 // connectionId (BYOP) or provider key (platform) — idempotency
   code: string;
+  name?: string;
   type: 'percentage' | 'fixed_amount';
   value: number;                 // percent (0-100) or minor units
   currency?: string;
   duration: 'once' | 'repeating' | 'forever';
   durationCycles?: number;
+  interval?: BillingInterval;    // plan interval — repeating discounts map cycles to months
   maxRedemptions?: number;
 }
 
@@ -122,6 +126,9 @@ export interface PaymentProvider {
   // Refunds
   createRefund?(input: RefundInput): Promise<{ providerRef: string; status: RefundStatus }>;
   getRefundStatus?(providerRef: string): Promise<RefundStatus>;
+  /** Resolves a charge-level ref (e.g. Stripe PaymentIntent) from the ref stored on the
+   * payment row (e.g. an invoice id), so refunds can match it. Default: null. */
+  resolveChargeRef?(paymentRef: string): Promise<string | null>;
 
   // Discounts
   createDiscount?(input: DiscountInput): Promise<{ providerRef: string; code: string }>;
@@ -134,4 +141,6 @@ export interface PaymentProvider {
 
   // Account
   checkSubscriptionsAvailable?(): Promise<boolean>;
+  /** E-S7 probe — verifies Coupons Write exists without creating a coupon (Stripe only). */
+  checkCouponsPermission?(): Promise<{ ok: boolean; detail?: string }>;
 }

@@ -42,7 +42,7 @@ export function PlanPriceActions({ id, displayName, providerKeys = [] }: { id: s
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger render={<Button variant="ghost" size="sm" />}>Rename</DialogTrigger>
         <DialogContent>
-          <DialogHeader><DialogTitle>Rename plan price</DialogTitle><DialogDescription>Only the display name can change.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Rename plan</DialogTitle><DialogDescription>The name is shared by every price of this plan — only the display name can change.</DialogDescription></DialogHeader>
           <Form {...form}>
             <form onSubmit={form.handleSubmit((data) => update.mutate(data, { onSuccess: () => { setOpen(false); router.refresh(); } }))} className="space-y-3">
               <FormField control={form.control} name="displayName" render={({ field }) => (

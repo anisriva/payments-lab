@@ -186,11 +186,17 @@ export class DatabaseException {
     meta: Record<string, unknown>
   ): UniqueConstraintException {
     const target = meta['target'];
+    const constraint = meta['constraint'];
+    const constraintName = constraint && typeof constraint === 'object'
+      ? String((constraint as Record<string, unknown>)['name'] ?? '')
+      : typeof constraint === 'string'
+        ? constraint
+        : '';
     const fields = Array.isArray(target)
       ? (target as unknown[]).map(v => String(v))
       : typeof target === 'string'
         ? [target]
-        : ['unknown field'];
+        : [constraintName || 'unique key'];
 
     return new UniqueConstraintException(resourceName, fields);
   }

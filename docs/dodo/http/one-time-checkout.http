@@ -1,0 +1,73 @@
+@baseUrl = https://test.dodopayments.com
+# E2–E4 — One-time checkout with a custom amount, our reference, and what comes back (IMPL-DODO §1.4, §1.7, §1.8).
+# Run top to bottom. Named requests chain ids. Paste back the status + response bodies (no secrets appear in them).
+
+### E2.1 — create a pay-what-you-want one-time product (stands in for "AI credits, USD")
+# Expect 200 with product_id. Record: product_id, price, currency, tax_inclusive in the response.
+# @name pwywProduct
+POST {{baseUrl}}/products
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{
+  "name": "AI credits (lab)",
+  "tax_category": "saas",
+  "price": {
+    "type": "one_time_price",
+    "price": 100,
+    "currency": "USD",
+    "discount_bps": 0,
+    "purchasing_power_parity": false,
+    "pay_what_you_want": true,
+    "suggested_price": 500,
+    "tax_inclusive": false
+  },
+  "metadata": { "folio_sku": "ai_credits", "folio_currency": "USD" }
+}
+
+### E2.2 — checkout session for 737 cents with our reference in metadata
+# Expect 200 with session_id + checkout_url. OPEN checkout_url in a browser, pay with a Dodo test card,
+# then copy the FULL URL you land on (return_url + the query params Dodo appends).
+# @name session
+POST {{baseUrl}}/checkouts
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{
+  "product_cart": [{ "product_id": "{{pwywProduct.response.body.$.product_id}}", "quantity": 1, "amount": 737 }],
+  "customer": { "email": "creator@lab.test", "name": "Lab Creator" },
+  "billing_address": { "country": "US" },
+  "return_url": "https://example.com/checkout/return?url=%2Fapi%2Fplatform%2Fpayments%2Fcredit-purchases%2Flab",
+  "metadata": { "folio_ref": "fo:00000000-0000-4000-8000-000000000001", "sku": "ai_credits" }
+}
+
+### E2.3 — session status AFTER paying: what does GET /checkouts/{id} return?
+# Record every field. Key question: does it give us the payment_id (needed for payment.read from a session id)?
+# @name checkout
+GET {{baseUrl}}/checkouts/{{session.response.body.$.session_id}}
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+
+### E2.4 — the payment: replace PAYMENT_ID with payment_id from E2.3 or the return URL
+# Record: status, total_amount, tax, currency, settlement_amount, settlement_currency,
+#         checkout_session_id (= E2.2 session_id?), metadata (does folio_ref appear?), subscription_id (null?)
+GET {{baseUrl}}/payments/{{checkout.response.body.$.payment_id}}
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+
+### E4 — custom amount BELOW the product's price (50 < 100): accepted, clamped, or rejected?
+# Record status + body. Don't pay — only the response matters.
+POST {{baseUrl}}/checkouts
+Authorization: Bearer {{$dotenv DODO_API_KEY}}
+Content-Type: application/json
+
+{
+  "product_cart": [{ "product_id": "{{pwywProduct.response.body.$.product_id}}", "quantity": 1, "amount": 50 }],
+  "customer": { "email": "creator@lab.test" },
+  "billing_address": { "country": "US" },
+  "return_url": "https://example.com/checkout/return",
+  "metadata": { "folio_ref": "fo:00000000-0000-4000-8000-000000000002" }
+}
+
+### E4.2 — can we find our product again by listing? (the adapter must reuse it, not create one per checkout)
+# Record: is metadata returned on list items (folio_sku)? page_size max is 100.
+GET {{baseUrl}}/products?page_size=100&recurring=false
+Authorization: Bearer {{$dotenv DODO_API_KEY}}

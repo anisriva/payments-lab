@@ -108,6 +108,11 @@ export abstract class BasePaymentProvider implements PaymentProvider {
     return this.wrap(() => this.doCreateRefund(input));
   }
 
+  /** Providers where the payment row's ref isn't the charge-level ref override this. */
+  async resolveChargeRef(_paymentRef: string): Promise<string | null> {
+    return null;
+  }
+
   async getRefundStatus(providerRef: string): Promise<RefundStatus> {
     this.assertRef(providerRef, 'Refund reference');
     return this.wrap(() => this.doGetRefundStatus(providerRef));

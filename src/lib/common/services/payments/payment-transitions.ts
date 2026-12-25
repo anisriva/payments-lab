@@ -2,7 +2,8 @@ import type { PaymentStatus, SubscriptionStatus } from '@/generated/prisma';
 
 export function canMovePayment(from: PaymentStatus, to: PaymentStatus): boolean {
   if (from === to) return false;
-  if (from === 'paid' || from === 'refunded') return false;
+  if (from === 'refunded') return false;
+  if (from === 'paid') return to === 'refunded'; // a full refund lands after payment
   return (from === 'pending' && (to === 'paid' || to === 'failed' || to === 'refunded')) || (from === 'failed' && to === 'paid');
 }
 

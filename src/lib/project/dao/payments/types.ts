@@ -73,6 +73,8 @@ export interface ProjectOrderCreateInput {
   projectOfferingPriceId: string;
   buyerEmail: string;
   quantity?: number;
+  discountId?: string | null;
+  discountAmount?: number;
   unitAmount: number;
   amount: number;
   currencyCode: string;
@@ -101,6 +103,8 @@ export interface ProjectSubscriptionCreateInput {
   projectOfferingPriceId: string;
   buyerEmail: string;
   quantity?: number;
+  discountId?: string | null;
+  discountAmount?: number;
   provider: PaymentProvider;
   environment: PaymentEnvironment;
   providerSubscriptionId?: string | null;

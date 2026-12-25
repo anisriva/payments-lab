@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SSRPagination } from '@/components/common/navigation/pagination';
 import { StatusBadge } from '@/components/common/payments/status-badge';
+import { RefundedNote } from '@/components/common/payments/refunded-note';
 import { RefCell } from '@/components/common/payments/ref-cell';
 import { ProjectSelect } from '@/components/platform/projects/project-select';
 import { ProjectCard } from '@/components/platform/projects/project-card';
@@ -32,6 +33,7 @@ import { ValidationChecklist } from '@/components/common/payments/validation-che
 import { CopyButton } from '@/components/project/payments/copy-button';
 import { BuyerEmailInput } from '@/components/project/payments/buyer-email-input';
 import { OfferingCard } from '@/components/project/payments/offering-card';
+import { DiscountsCard } from '@/components/project/payments/discounts-card';
 import { RefreshProjectOrderButton, RefreshProjectSubscriptionButton, CancelProjectSubscriptionButton } from '@/components/project/payments/row-buttons';
 import { getAppBaseUrl } from '@/lib/common/services/payments/payment-config';
 import { cn } from '@/lib/utils';
@@ -55,18 +57,6 @@ export default async function ByopGatewayPage({
   const paymentService = new ProjectPaymentService(prisma);
 
   const countryService = new CountryService(prisma);
-  const [project, projects, countries] = await Promise.all([
-    projectService.getProject(projectId).catch(() => null),
-    projectService.listProjects(),
-    countryService.listCountries(),
-  ]);
-  if (!project) notFound();
-  const projectCurrency = (await countryService.getCountry(project.countryCode)).currencyCode;
-
-  const buyer = typeof query.buyer === 'string' && query.buyer ? query.buyer : 'buyer@test.com';
-  const opage = parsePositivePage(query.opage);
-  const spage = parsePositivePage(query.spage);
-
   const PROVIDER_LABELS: Record<string, string> = { dodo: 'Dodo Payments', stripe: 'Stripe', paypal: 'PayPal' };
   const manifests = listManifests('project');
   const providers = manifests.map((m) => ({ key: m.key, label: m.brand.name, implemented: true as const, manifest: m }));
@@ -78,9 +68,20 @@ export default async function ByopGatewayPage({
       : null;
   if (!caps) notFound();
 
-  const href = (v: string) => `/byop/projects/${projectId}/${gateway}/${v}?buyer=${encodeURIComponent(buyer)}`;
+  const [project, projects, countries, connection] = await Promise.all([
+    projectService.getProject(projectId).catch(() => null),
+    projectService.listProjects(),
+    countryService.listCountries(),
+    caps.implemented ? connectionService.getForProject(projectId, gateway) : Promise.resolve(null),
+  ]);
+  if (!project) notFound();
+  const projectCurrency = (await countryService.getCountry(project.countryCode)).currencyCode;
 
-  const connection = caps.implemented ? await connectionService.getForProject(projectId, gateway) : null;
+  const buyer = typeof query.buyer === 'string' && query.buyer ? query.buyer : 'buyer@test.com';
+  const opage = parsePositivePage(query.opage);
+  const spage = parsePositivePage(query.spage);
+
+  const href = (v: string) => `/byop/projects/${projectId}/${gateway}/${v}?buyer=${encodeURIComponent(buyer)}`;
   const webhookUrl = `${getAppBaseUrl()}/api/webhooks/project/${projectId}/${gateway}`;
 
   const supported = caps.manifest ? countryAllowed(coveredValues(caps.manifest).receivers, project.countryCode) : false;
@@ -96,6 +97,7 @@ export default async function ByopGatewayPage({
         paymentService.listSubscriptions({ projectId, provider: gateway, buyerEmail: view === 'storefront' ? buyer : undefined, pagination: { page: spage, limit: 10 } }),
       ])
     : (() => { const meta = { page: 1, limit: 10, total: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false }; return [{ data: [], meta }, { data: [], meta }, { data: [], meta }]; })();
+  const discounts = supported && caps.implemented && view === 'setup' ? await paymentService.listDiscounts(projectId) : [];
 
   return (
     <div className="space-y-6">
@@ -151,13 +153,17 @@ export default async function ByopGatewayPage({
               <CardDescription>Creator keys are verified, encrypted, and never returned by any read.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {connection ? (
+              {connection && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3">
                     <StatusBadge status={connection.isEnabled ? 'verified' : 'disabled'} />
                     <span className="font-mono text-xs">{connection.displayHint}</span>
-                    <RevalidateButton projectId={projectId} connectionId={connection.id} />
-                    <DisconnectDialogButton projectId={projectId} connectionId={connection.id} />
+                    {connection.isEnabled && (
+                      <>
+                        <RevalidateButton projectId={projectId} connectionId={connection.id} />
+                        <DisconnectDialogButton projectId={projectId} connectionId={connection.id} provider={gateway} />
+                      </>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium">Webhook</p>
@@ -174,15 +180,18 @@ export default async function ByopGatewayPage({
                   </div>
                   {connection.validationReport != null && (
                     <div className="space-y-1">
-                      <p className="text-sm font-medium">Last validation{connection.validatedAt ? ` · ${connection.validatedAt.toLocaleString()}` : ''}</p>
+                      <p className="text-sm font-medium">Last validation{connection.isEnabled ? '' : ' (before disconnect)'}{connection.validatedAt ? ` · ${connection.validatedAt.toLocaleString()}` : ''}</p>
                       <ValidationChecklist report={connection.validationReport as unknown as import('@/lib/common/payments/core/connection-checks').ValidationReport} />
                     </div>
                   )}
                 </div>
-              ) : isProviderKey(gateway) ? (
-                <ConnectGatewayForm projectId={projectId} provider={gateway} webhookUrl={webhookUrl} />
-              ) : (
-                <Alert><AlertTitle>Not implemented yet</AlertTitle></Alert>
+              )}
+              {!connection?.isEnabled && (
+                isProviderKey(gateway) ? (
+                  <ConnectGatewayForm projectId={projectId} provider={gateway} webhookUrl={webhookUrl} />
+                ) : (
+                  <Alert><AlertTitle>Not implemented yet</AlertTitle></Alert>
+                )
               )}
             </CardContent>
           </Card>
@@ -224,6 +233,11 @@ export default async function ByopGatewayPage({
               </Table>
             </CardContent>
           </Card>
+          <DiscountsCard
+            projectId={projectId}
+            discounts={discounts}
+            priceOptions={offerings.data.flatMap((o) => (o.prices ?? []).map((p) => ({ id: p.id, label: `${o.name} — ${formatMoney(p.amount, p.currencyCode)}` })))}
+          />
         </div>
       ) : view === 'storefront' ? (
         <div className="space-y-6">
@@ -247,9 +261,13 @@ export default async function ByopGatewayPage({
                   {subscriptions.data.map((s) => (
                     <TableRow key={s.id}>
                       <TableCell>{s.projectOfferingPrice.offering.name}</TableCell>
-                      <TableCell><StatusBadge status={s.status} /></TableCell>
+                      <TableCell><StatusBadge status={s.status} />
+                        {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                          <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                        )}
+                      </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
-                      <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -271,7 +289,7 @@ export default async function ByopGatewayPage({
                       <TableCell>{o.projectOfferingPrice.offering.name}</TableCell>
                       <TableCell>{o.buyerEmail}</TableCell>
                       <TableCell>{formatMoney(o.amount, o.currencyCode)}</TableCell>
-                      <TableCell><StatusBadge status={o.status} /></TableCell>
+                      <TableCell><StatusBadge status={o.status} /><RefundedNote payments={o.payments} status={o.status} /></TableCell>
                       <TableCell><RefCell value={o.providerOrderId} /></TableCell>
                       <TableCell>{o.createdAt.toLocaleString()}</TableCell>
                       <TableCell><RefreshProjectOrderButton projectId={projectId} id={o.id} /></TableCell>
@@ -293,10 +311,14 @@ export default async function ByopGatewayPage({
                     <TableRow key={s.id}>
                       <TableCell>{s.projectOfferingPrice.offering.name}</TableCell>
                       <TableCell>{s.buyerEmail}</TableCell>
-                      <TableCell><StatusBadge status={s.status} /></TableCell>
+                      <TableCell><StatusBadge status={s.status} />
+                        {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                          <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                        )}
+                      </TableCell>
                       <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                       <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                      <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                      <TableCell className="flex gap-1"><RefreshProjectSubscriptionButton projectId={projectId} id={s.id} /><CancelProjectSubscriptionButton projectId={projectId} id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

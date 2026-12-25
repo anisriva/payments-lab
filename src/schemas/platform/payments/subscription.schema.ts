@@ -12,6 +12,7 @@ export const platformSubscriptionCreateSchema = z.object({
   gateway: z.string().min(1),
   payerCountry: z.string().length(2),
   planPriceId: z.string().uuid(),
+  discountCode: z.string().min(1).optional(),
 });
 
 export type PlatformSubscriptionCreate = z.infer<typeof platformSubscriptionCreateSchema>;

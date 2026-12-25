@@ -16,6 +16,7 @@ import { ProjectPaymentConnectionDAO } from '@/lib/project/dao/payments/project-
 import { PaymentConnectionNotFoundError } from '@/lib/project/services/payments/errors';
 import { ProjectNotFoundError } from '@/lib/platform/services/projects/errors';
 import { ProviderEventNotFoundError, UnsupportedWebhookProviderError } from './errors';
+import { log } from '@/lib/common/utils';
 import type { PaginationInput } from '@/types/common/pagination';
 
 export type WebhookTarget = { kind: 'platform' } | { kind: 'project'; projectId: string };
@@ -65,6 +66,7 @@ export class PaymentWebhookService {
     // 2. Resolve adapter + event scope (documented exception: DB reads before signature check)
     let adapter: PaymentProvider;
     let connectionId: string | null = null;
+    let connectionEnabled = true;
     if (target.kind === 'platform') {
       adapter = getPlatformProvider(provider);
     } else {
@@ -76,6 +78,7 @@ export class PaymentWebhookService {
       if (!connection) throw new PaymentConnectionNotFoundError(`${target.projectId}/${provider}`);
       adapter = (await this.connectionService.getAdapter(connection.id, { requireEnabled: false })).adapter;
       connectionId = connection.id;
+      connectionEnabled = connection.isEnabled;
     }
 
     // 3. Verify + normalise (bad signature → throws, nothing stored)
@@ -83,12 +86,13 @@ export class PaymentWebhookService {
 
     // 4–6. Dedupe, store, apply
     return target.kind === 'platform'
-      ? this.ingestPlatformEvent(provider as DbProvider, event, { headers, rawBody })
-      : this.ingestProjectEvent(provider as DbProvider, connectionId!, event, { headers, rawBody });
+      ? this.ingestPlatformEvent(provider as DbProvider, adapter, event, { headers, rawBody })
+      : this.ingestProjectEvent(provider as DbProvider, connectionId!, adapter, event, { headers, rawBody }, connectionEnabled);
   }
 
   private async ingestPlatformEvent(
     provider: DbProvider,
+    adapter: PaymentProvider,
     event: ReturnType<PaymentProvider['parseWebhook']>,
     raw: { headers: Record<string, string>; rawBody: string },
   ): Promise<'processed' | 'duplicate'> {
@@ -119,6 +123,7 @@ export class PaymentWebhookService {
     try {
       const note = await this.platformPaymentService.applyEvent(event);
       await this.platformEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'platform');
       return 'processed';
     } catch (e) {
       await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
@@ -129,8 +134,10 @@ export class PaymentWebhookService {
   private async ingestProjectEvent(
     provider: DbProvider,
     connectionId: string,
+    adapter: PaymentProvider,
     event: ReturnType<PaymentProvider['parseWebhook']>,
     raw: { headers: Record<string, string>; rawBody: string },
+    connectionEnabled: boolean,
   ): Promise<'processed' | 'duplicate'> {
     const existing = await this.projectEventDAO.findByProviderEventId(provider, connectionId, event.providerEventId);
     if (existing?.processedAt) return 'duplicate';
@@ -157,13 +164,40 @@ export class PaymentWebhookService {
       }
     }
 
+    if (!connectionEnabled) {
+      await this.projectEventDAO.markProcessed(row.id, 'connection disconnected');
+      return 'processed';
+    }
+
     try {
       const note = await this.projectPaymentService.applyEvent(event, connectionId);
       await this.projectEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'project');
       return 'processed';
     } catch (e) {
       await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;
+    }
+  }
+
+  /** Charge-level ref for refund matching (D3) — resolved by the adapter after the ledger
+   * row commits, best-effort, never fails the event. */
+  private async recordChargeRef(
+    adapter: PaymentProvider,
+    event: ReturnType<PaymentProvider['parseWebhook']>,
+    audience: 'platform' | 'project',
+  ): Promise<void> {
+    if (!event.paymentId || (event.type !== 'payment.succeeded' && event.type !== 'subscription.charged')) return;
+    try {
+      const ref = await adapter.resolveChargeRef?.(event.paymentId);
+      if (!ref) return;
+      if (audience === 'platform') {
+        await this.platformPaymentService.setChargeRef(event.paymentId, ref);
+      } else {
+        await this.projectPaymentService.setChargeRef(event.paymentId, ref);
+      }
+    } catch (e) {
+      log(`recordChargeRef: could not resolve charge ref for ${event.paymentId}`, e, 'warn');
     }
   }
 
@@ -175,20 +209,26 @@ export class PaymentWebhookService {
     try {
       const note = await this.platformPaymentService.applyEvent(event);
       await this.platformEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'platform');
     } catch (e) {
       await this.platformEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;
     }
   }
 
-  async reprocessProjectEvent(eventId: string): Promise<void> {
+  async reprocessProjectEvent(eventId: string, projectId?: string): Promise<void> {
     const row = await this.projectEventDAO.findById(eventId);
     if (!row) throw new ProviderEventNotFoundError(eventId);
+    if (projectId) {
+      const connection = await this.connectionDAO.findById(row.connectionId);
+      if (connection?.projectId !== projectId) throw new ProviderEventNotFoundError(eventId);
+    }
     const { adapter } = await this.connectionService.getAdapter(row.connectionId, { requireEnabled: false });
     const event = adapter.normalizeWebhook(row.rawBody, row.headers as Record<string, string>);
     try {
       const note = await this.projectPaymentService.applyEvent(event, row.connectionId);
       await this.projectEventDAO.markProcessed(row.id, note);
+      await this.recordChargeRef(adapter, event, 'project');
     } catch (e) {
       await this.projectEventDAO.markFailed(row.id, e instanceof Error ? e.message : 'Unknown error');
       throw e;

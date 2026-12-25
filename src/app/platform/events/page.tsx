@@ -18,6 +18,7 @@ const PLATFORM_TABS = [
   { href: '/platform/providers', label: 'Providers' },
   { href: '/platform/rubric', label: 'Rubric' },
   { href: '/platform/events', label: 'Events' },
+  { href: '/platform/discounts', label: 'Discounts' },
 ];
 
 export default async function PlatformEventsPage({

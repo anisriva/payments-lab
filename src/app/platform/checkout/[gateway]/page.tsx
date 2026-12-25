@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SSRPagination } from '@/components/common/navigation/pagination';
 import { StatusBadge } from '@/components/common/payments/status-badge';
+import { RefundedNote } from '@/components/common/payments/refunded-note';
 import { RefCell } from '@/components/common/payments/ref-cell';
 import { PayingProjectSelect } from '@/components/platform/payments/paying-project-select';
 import { PayerCountrySelect } from '@/components/platform/payments/payer-country-select';
@@ -31,6 +32,7 @@ const PLATFORM_TABS = [
   { href: '/platform/providers', label: 'Providers' },
   { href: '/platform/rubric', label: 'Rubric' },
   { href: '/platform/events', label: 'Events' },
+  { href: '/platform/discounts', label: 'Discounts' },
 ];
 
 export default async function PlatformGatewayPage({
@@ -204,7 +206,7 @@ export default async function PlatformGatewayPage({
                         <TableRow key={p.id}>
                           <TableCell>credits</TableCell><TableCell>{p.quantity}</TableCell>
                           <TableCell>{formatMoney(p.amount, p.currencyCode)}</TableCell>
-                          <TableCell><StatusBadge status={p.status} /></TableCell>
+                          <TableCell><StatusBadge status={p.status} /><RefundedNote payments={p.payments} status={p.status} /></TableCell>
                           <TableCell><RefCell value={p.providerOrderId} /></TableCell>
                           <TableCell>{p.createdAt.toLocaleString()}</TableCell>
                           <TableCell><RefreshPurchaseButton id={p.id} /></TableCell>
@@ -222,10 +224,14 @@ export default async function PlatformGatewayPage({
                       {subscriptions.data.map((s) => (
                         <TableRow key={s.id}>
                           <TableCell>{s.platformPlanPrice?.plan.name ?? ''}</TableCell>
-                          <TableCell><StatusBadge status={s.status} /></TableCell>
+                          <TableCell><StatusBadge status={s.status} />
+                            {s.cancelAtPeriodEnd && s.status !== 'canceled' && s.currentPeriodEnd && (
+                              <p className="text-xs text-muted-foreground">Cancels on {s.currentPeriodEnd.toLocaleDateString()}</p>
+                            )}
+                          </TableCell>
                           <TableCell>{s.currentPeriodEnd?.toLocaleDateString() ?? '—'}</TableCell>
                           <TableCell><RefCell value={s.providerSubscriptionId} /></TableCell>
-                          <TableCell className="flex gap-1"><RefreshSubscriptionButton id={s.id} /><CancelSubscriptionButton id={s.id} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
+                          <TableCell className="flex gap-1"><RefreshSubscriptionButton id={s.id} /><CancelSubscriptionButton id={s.id} status={s.status} cancelAtPeriodEnd={s.cancelAtPeriodEnd} periodEnd={s.currentPeriodEnd} canCancelAtPeriodEnd={supports(getManifest(s.provider), 'subscription.cancel_at_period_end')} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

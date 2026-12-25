@@ -33,6 +33,14 @@ interface StripeSubscription {
   items?: { data?: { current_period_start?: number; current_period_end?: number }[] };
 }
 
+interface StripeRefund {
+  id?: string;
+  status?: string;
+  amount?: number;
+  currency?: string;
+  payment_intent?: string;
+}
+
 interface StripeEvent {
   id?: string;
   type?: string;
@@ -117,6 +125,18 @@ export function toNormalizedEvent(payload: unknown, _headers: Record<string, str
       event.type = 'subscription.halted';
     } else if (sub.status === 'canceled' || sub.status === 'incomplete_expired') {
       event.type = 'subscription.cancelled';
+    }
+    return event;
+  }
+
+  if (body.type === 'refund.created' || body.type === 'refund.updated') {
+    const refund = object as StripeRefund;
+    if (refund.status === 'succeeded') { // E-S1: both events arrive already succeeded; the refund id dedupes
+      event.type = 'payment.refunded';
+      event.paymentId = refund.payment_intent;
+      event.refundRef = refund.id;
+      event.refundAmountMinor = refund.amount;
+      event.refundCurrency = refund.currency?.toUpperCase();
     }
     return event;
   }

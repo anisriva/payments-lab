@@ -29,10 +29,16 @@ export const DODO_MANIFEST = defineManifest({
     'subscription.read': { supported: true },             // GET /subscriptions/{subscription_id}
     'subscription.cancel': { supported: true },           // PATCH /subscriptions/{id} { status: 'cancelled' }
     'subscription.cancel_at_period_end': { supported: true }, // PATCH /subscriptions/{id} { cancel_at_next_billing_date: true }
-    'refund.create': OFF,                                 // POST /refunds exists — not researched (no flow uses refunds yet)
+    'refund.create': {                                    // POST /refunds exists — awareness only: refunds are issued in the dashboard
+      supported: false,
+      manual: {
+        title: 'Refunds are issued from your Dodo dashboard',
+        steps: ['Refund the payment in Dodo → Transactions → Payments → Refund; Folio records it automatically.'],
+      },
+    },
     'refund.read': OFF,                                   // GET /refunds/{id} exists — not researched
-    'discount.create': OFF,                               // POST /discounts exists — not researched
-    'discount.apply': OFF,                                // checkout discount_codes exists — not researched
+    'discount.create': { supported: true },
+    'discount.apply': { supported: true },
     'webhook.read': { supported: true },                  // GET /webhooks (list_webhooks)
     'webhook.write': { supported: true },                 // POST /webhooks, PATCH /webhooks/{id}; secret via GET /webhooks/{id}/secret
     'webhook.disable': { supported: true },               // PATCH /webhooks/{id} { disabled: true }
@@ -59,6 +65,8 @@ export const DODO_MANIFEST = defineManifest({
       'subscription.past_due',
       'subscription.cancelled',
       'subscription.expired',
+      'refund.succeeded',
+      'refund.failed',
       // subscription.failed is not subscribed: a failed attempt doesn't end the checkout session (IMPL-DODO §1.4)
     ],
   },

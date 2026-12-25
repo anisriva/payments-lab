@@ -7,7 +7,11 @@ import { Badge } from '@/components/ui/badge';
 
 export function EventSheet({
   event,
+  audience = 'platform',
+  projectId,
 }: {
+  audience?: 'platform' | 'project';
+  projectId?: string;
   event: {
     id: string;
     provider: string;
@@ -24,7 +28,7 @@ export function EventSheet({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const reprocess = useReprocessProviderEvent();
+  const reprocess = useReprocessProviderEvent(audience === 'project' ? { projectId } : undefined);
 
   const close = () => {
     const q = new URLSearchParams(searchParams.toString());

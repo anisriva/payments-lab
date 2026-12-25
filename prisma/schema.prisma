@@ -60,6 +60,17 @@ enum PaymentKind {
   refund
 }
 
+enum DiscountType {
+  percentage
+  fixed_amount
+}
+
+enum DiscountDuration {
+  once
+  repeating
+  forever
+}
+
 enum MarketKey {
   TIER_1 // USA, Canada, UK, Australia, NZ
   TIER_2 // Europe (EU + Norway, Switzerland)
@@ -217,6 +228,8 @@ model PlatformSubscription {
   platformPlanPriceId     String?
   platformOfferingPriceId String?
   quantity                Int                @default(1)
+  discountId              String?
+  discountAmount          Int                @default(0)
   provider                PaymentProvider
   environment             PaymentEnvironment
   providerSubscriptionId  String?            @unique
@@ -248,6 +261,8 @@ model PlatformOrder {
   platformUserId          String
   platformOfferingPriceId String
   quantity                Int                @default(1)
+  discountId              String?
+  discountAmount          Int                @default(0)
   unitAmount              Int
   amount                  Int
   currencyCode            String             @db.Char(3)
@@ -282,13 +297,52 @@ model PlatformPayment {
   provider               PaymentProvider
   environment            PaymentEnvironment
   providerPaymentId      String             @unique
+  providerChargeRef      String?
+  refundOfPaymentId      String?
   createdAt              DateTime           @default(now())
 
   platformOrder        PlatformOrder?        @relation(fields: [platformOrderId], references: [id], onDelete: Restrict)
   platformSubscription PlatformSubscription? @relation(fields: [platformSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf             PlatformPayment?      @relation("PlatformPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds              PlatformPayment[]     @relation("PlatformPaymentRefunds")
 
   @@index([provider, createdAt])
+  @@index([providerChargeRef])
   @@map("platform_payments")
+}
+
+model PlatformDiscount {
+  id                       String          @id @default(uuid())
+  code                     String          @unique
+  name                     String
+  type                     DiscountType
+  value                    Int             // percent 1–100, or minor units for fixed_amount
+  currencyCode             String?         @db.Char(3)
+  duration                 DiscountDuration
+  durationCycles           Int?
+  maxRedemptions           Int?
+  maxRedemptionsPerCustomer Int?
+  startsAt                 DateTime        @default(now())
+  endsAt                   DateTime?
+  isActive                 Boolean         @default(true)
+  providerDiscountRefs     Json?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  prices                   PlatformDiscountPrice[]
+
+  @@map("platform_discounts")
+}
+
+model PlatformDiscountPrice {
+  id                      String          @id @default(uuid())
+  discountId              String
+  platformPlanPriceId     String?
+  platformOfferingPriceId String?
+
+  discount                PlatformDiscount @relation(fields: [discountId], references: [id], onDelete: Cascade)
+
+  @@map("platform_discount_prices")
 }
 
 model PlatformProviderRule {
@@ -327,6 +381,42 @@ model PlatformProviderEvent {
 
 // ───────────── Project (a buyer pays the creator) ─────────────
 
+model ProjectDiscount {
+  id                       String          @id @default(uuid())
+  projectId                String
+  code                     String
+  name                     String
+  type                     DiscountType
+  value                    Int
+  currencyCode             String?         @db.Char(3)
+  duration                 DiscountDuration
+  durationCycles           Int?
+  maxRedemptions           Int?
+  maxRedemptionsPerCustomer Int?
+  startsAt                 DateTime        @default(now())
+  endsAt                   DateTime?
+  isActive                 Boolean         @default(true)
+  providerDiscountRefs     Json?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  project                  Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  prices                   ProjectDiscountPrice[]
+
+  @@unique([projectId, code])
+  @@map("project_discounts")
+}
+
+model ProjectDiscountPrice {
+  id                      String          @id @default(uuid())
+  discountId              String
+  projectOfferingPriceId  String
+
+  discount                ProjectDiscount  @relation(fields: [discountId], references: [id], onDelete: Cascade)
+
+  @@map("project_discount_prices")
+}
+
 // LAB-ONLY stub of Folio's Project.
 model Project {
   id          String   @id @default(uuid())
@@ -342,6 +432,7 @@ model Project {
   users                 ProjectUser[]
   platformSubscriptions PlatformSubscription[]
   platformOrders        PlatformOrder[]
+  discounts             ProjectDiscount[]
 
   @@map("projects")
 }
@@ -470,6 +561,8 @@ model ProjectOrder {
   projectOfferingPriceId String
   buyerEmail             String             @db.VarChar(255)
   quantity               Int                @default(1)
+  discountId             String?
+  discountAmount         Int                @default(0)
   unitAmount             Int
   amount                 Int
   currencyCode           String             @db.Char(3)
@@ -502,6 +595,8 @@ model ProjectSubscription {
   projectOfferingPriceId String
   buyerEmail             String             @db.VarChar(255)
   quantity               Int                @default(1)
+  discountId             String?
+  discountAmount         Int                @default(0)
   provider               PaymentProvider
   environment            PaymentEnvironment
   providerSubscriptionId String?            @unique
@@ -536,12 +631,17 @@ model ProjectPayment {
   currencyCode            String             @db.Char(3)
   provider                PaymentProvider
   providerPaymentId       String             @unique
+  providerChargeRef       String?
+  refundOfPaymentId       String?
   createdAt               DateTime           @default(now())
 
   project             Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
   projectOrder        ProjectOrder?         @relation(fields: [projectOrderId], references: [id], onDelete: Restrict)
   projectSubscription ProjectSubscription?  @relation(fields: [projectSubscriptionId], references: [id], onDelete: Restrict)
+  refundOf            ProjectPayment?       @relation("ProjectPaymentRefunds", fields: [refundOfPaymentId], references: [id], onDelete: Restrict)
+  refunds             ProjectPayment[]      @relation("ProjectPaymentRefunds")
 
   @@index([projectId, createdAt])
+  @@index([providerChargeRef])
   @@map("project_payments")
 }

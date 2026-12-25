@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useRouter } from 'next/navigation';
+import { useRefreshWithFeedback } from '@/hooks/common/use-refresh-with-feedback';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { projectOfferingUpdateSchema, type ProjectOfferingUpdate } from '@/schemas/platform/projects/project-offering.schema';
 import { useUpdateProjectOffering } from '@/hooks/platform/projects/use-update-project-offering';
@@ -17,19 +17,19 @@ import { Switch } from '@/components/ui/switch';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 
 export function OfferingActiveSwitch({ projectId, offeringId, checked }: { projectId: string; offeringId: string; checked: boolean }) {
-  const router = useRouter();
+  const { refreshing, refresh } = useRefreshWithFeedback();
   const update = useUpdateProjectOffering(projectId, offeringId);
   return (
     <Switch
       checked={checked}
-      disabled={update.isPending}
-      onCheckedChange={(isActive) => update.mutate({ isActive }, { onSuccess: () => router.refresh() })}
+      disabled={update.isPending || refreshing}
+      onCheckedChange={(isActive) => update.mutate({ isActive }, { onSuccess: refresh })}
     />
   );
 }
 
 export function OfferingActions({ projectId, offeringId, name, providerKeys = [] }: { projectId: string; offeringId: string; name: string; providerKeys?: string[] }) {
-  const router = useRouter();
+  const { refreshing, refresh } = useRefreshWithFeedback();
   const update = useUpdateProjectOffering(projectId, offeringId);
   const del = useDeleteProjectOffering(projectId, offeringId);
   const [open, setOpen] = useState(false);
@@ -44,11 +44,11 @@ export function OfferingActions({ projectId, offeringId, name, providerKeys = []
         <DialogContent>
           <DialogHeader><DialogTitle>Rename offering</DialogTitle><DialogDescription>Price, type and currency can&apos;t change.</DialogDescription></DialogHeader>
           <Form {...form}>
-            <form onSubmit={form.handleSubmit((data) => update.mutate(data, { onSuccess: () => { setOpen(false); router.refresh(); } }))} className="space-y-3">
+            <form onSubmit={form.handleSubmit((data) => update.mutate(data, { onSuccess: () => { setOpen(false); refresh(); } }))} className="space-y-3">
               <FormField control={form.control} name="name" render={({ field }) => (
                 <FormItem><FormLabel>Name</FormLabel><FormControl><Input {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>
               )} />
-              <Button type="submit" disabled={update.isPending}>Save</Button>
+              <Button type="submit" disabled={update.isPending || refreshing}>Save</Button>
             </form>
           </Form>
         </DialogContent>
@@ -75,7 +75,7 @@ export function OfferingActions({ projectId, offeringId, name, providerKeys = []
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => del.mutate(undefined, { onSuccess: () => router.refresh() })} disabled={del.isPending}>Delete</AlertDialogAction>
+            <AlertDialogAction onClick={() => del.mutate(undefined, { onSuccess: refresh })} disabled={del.isPending || refreshing}>Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

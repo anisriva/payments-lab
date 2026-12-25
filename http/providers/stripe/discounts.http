@@ -1,0 +1,72 @@
+@baseUrl = https://api.stripe.com
+@key = {{$dotenv STRIPE_EXPERIMENT_KEY}}
+@creatorKey = {{$dotenv STRIPE_RESTRICTED_KEY}}
+@version = 2026-11-18.endive
+@returnUrl = https%3A%2F%2Fpayments-lab-blue.vercel.app%2Fcheckout%2Freturn
+# Price for the subscription session: an existing recurring price from the lab (e.g. the hello-world monthly plan)
+@planPrice = {{$dotenv STRIPE_TEST_PLAN_PRICE_ID}}
+
+### E-S5.1 Create a 20% coupon, once (for one-time payments)
+# Expect 200 { id, percent_off: 20, duration: "once" }. Copy id → @couponOnce
+POST {{baseUrl}}/v1/coupons
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+percent_off=20&duration=once&name=Folio%20E-S5%20once&metadata[folio_kind]=discount
+
+### E-S5.2 Create a 20% coupon for 3 months (recurring)
+# Expect 200 { duration: "repeating", duration_in_months: 3 }. Copy id → @couponRepeat
+POST {{baseUrl}}/v1/coupons
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+percent_off=20&duration=repeating&duration_in_months=3&name=Folio%20E-S5%20repeat&metadata[folio_kind]=discount
+
+@couponOnce = PASTE_COUPON_ONCE_ID
+@couponRepeat = PASTE_COUPON_REPEAT_ID
+
+### E-S5.3 One-time session ₹500 with the once coupon
+# Expect amount_subtotal 50000, amount_total 40000, total_details.amount_discount 10000. Open url, pay with 4242.
+# Then: what does checkout.session.completed / the PaymentIntent show as amount?
+POST {{baseUrl}}/v1/checkout/sessions
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+mode=payment&line_items[0][quantity]=1&line_items[0][price_data][currency]=inr&line_items[0][price_data][unit_amount]=50000&line_items[0][price_data][product_data][name]=E-S5%20one-time&discounts[0][coupon]={{couponOnce}}&success_url={{returnUrl}}&cancel_url={{returnUrl}}&client_reference_id=E-S5-3
+
+### E-S5.4 Subscription session with the repeating coupon
+# Expect the first invoice discounted. Pay with 4242, then in Stripe run a simulation +1 month:
+# does the renewal invoice still carry the discount (month 2 of 3)? What is invoice.amount_paid on each invoice.paid?
+POST {{baseUrl}}/v1/checkout/sessions
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+mode=subscription&line_items[0][price]={{planPrice}}&line_items[0][quantity]=1&discounts[0][coupon]={{couponRepeat}}&success_url={{returnUrl}}&cancel_url={{returnUrl}}&client_reference_id=E-S5-4
+
+### E-S5.5 Two discounts in one session
+# Expect 400 (Checkout allows one). Record the error code/message.
+POST {{baseUrl}}/v1/checkout/sessions
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+mode=payment&line_items[0][quantity]=1&line_items[0][price_data][currency]=inr&line_items[0][price_data][unit_amount]=50000&line_items[0][price_data][product_data][name]=E-S5%20two&discounts[0][coupon]={{couponOnce}}&discounts[1][coupon]={{couponRepeat}}&success_url={{returnUrl}}&cancel_url={{returnUrl}}
+
+### E-S5.6 Delete the once coupon
+# Expect 200 { deleted: true }. Then re-run E-S5.3 → expect 400 resource_missing (what Folio sees if a coupon vanished)
+DELETE {{baseUrl}}/v1/coupons/{{couponOnce}}
+Authorization: Bearer {{key}}
+Stripe-Version: {{version}}
+
+### E-S6 Creator key without Coupons permission
+# Expect 403 more_permissions_required naming the coupon permission → wording for the key check (D2)
+POST {{baseUrl}}/v1/coupons
+Authorization: Bearer {{creatorKey}}
+Stripe-Version: {{version}}
+Content-Type: application/x-www-form-urlencoded
+
+percent_off=10&duration=once

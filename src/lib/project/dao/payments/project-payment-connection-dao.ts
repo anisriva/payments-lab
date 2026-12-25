@@ -60,6 +60,7 @@ export class ProjectPaymentConnectionDAO {
     environment: PaymentEnvironment;
     isEnabled: boolean;
     credentialsEnc: string;
+    webhookRef: string | null;
   } | null> {
     return await this.prisma.projectPaymentConnection.findUnique({
       where: { id },
@@ -70,6 +71,7 @@ export class ProjectPaymentConnectionDAO {
         environment: true,
         isEnabled: true,
         credentialsEnc: true,
+        webhookRef: true,
       },
     });
   }
@@ -115,6 +117,13 @@ export class ProjectPaymentConnectionDAO {
       where: { projectId },
     });
     return count > 0;
+  }
+
+  async listAllByProject(projectId: string): Promise<ProjectPaymentConnectionSafe[]> {
+    return await this.prisma.projectPaymentConnection.findMany({
+      where: { projectId },
+      select: projectPaymentConnectionSafeSelect,
+    });
   }
 
   async listEnabledByProject(projectId: string): Promise<ProjectPaymentConnectionSafe[]> {

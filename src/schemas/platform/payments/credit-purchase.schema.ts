@@ -13,6 +13,7 @@ export const creditPurchaseCreateSchema = z.object({
   payerCountry: z.string().length(2),
   credits: z.number().int(),
   kind: z.enum(['fixed', 'custom']),
+  discountCode: z.string().min(1).optional(),
 });
 
 export type CreditPurchaseCreate = z.infer<typeof creditPurchaseCreateSchema>;

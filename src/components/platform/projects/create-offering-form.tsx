@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { useRouter } from 'next/navigation';
+import { useRefreshWithFeedback } from '@/hooks/common/use-refresh-with-feedback';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { projectOfferingCreateSchema, type ProjectOfferingCreate } from '@/schemas/platform/projects/project-offering.schema';
 import { useCreateProjectOffering } from '@/hooks/platform/projects/use-create-project-offering';
@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 
 export function CreateOfferingForm({ projectId, currencyCode }: { projectId: string; currencyCode: string }) {
-  const router = useRouter();
+  const { refreshing, refresh } = useRefreshWithFeedback();
   const create = useCreateProjectOffering(projectId);
   const [open, setOpen] = useState(false);
   const form = useForm<ProjectOfferingCreate>({
@@ -26,7 +26,7 @@ export function CreateOfferingForm({ projectId, currencyCode }: { projectId: str
       <DialogContent>
         <DialogHeader><DialogTitle>New offering</DialogTitle><DialogDescription>Something buyers can purchase</DialogDescription></DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit((data) => create.mutate(data, { onSuccess: () => { setOpen(false); form.reset(); router.refresh(); } }))} className="space-y-3">
+          <form onSubmit={form.handleSubmit((data) => create.mutate(data, { onSuccess: () => { setOpen(false); form.reset(); refresh(); } }))} className="space-y-3">
             <FormField control={form.control} name="name" render={({ field }) => (
               <FormItem><FormLabel>Name</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>
             )} />
@@ -60,7 +60,7 @@ export function CreateOfferingForm({ projectId, currencyCode }: { projectId: str
                   </Select><FormMessage /></FormItem>
               )} />
             )}
-            <Button type="submit" disabled={create.isPending}>Create</Button>
+            <Button type="submit" disabled={create.isPending || refreshing}>Create</Button>
           </form>
         </Form>
       </DialogContent>

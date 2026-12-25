@@ -1,0 +1,12 @@
+@baseUrl = https://api.stripe.com
+@creatorKey = {{$dotenv STRIPE_RESTRICTED_KEY}}
+@version = 2026-11-18.endive
+# A subscription invoice id from the lab (project_payments.providerPaymentId of a subscription_initial row)
+@invoice = PASTE_IN_ID
+
+### E-S4 Find the PaymentIntent behind a subscription invoice, with the creator key (Invoices Read)
+# Expect 200 { data: [ { payment: { type: "payment_intent", payment_intent: "pi_…" }, status: "paid", amount_paid } ] }
+# 403 → the key needs another permission (record which). This decides D3 option (a).
+GET {{baseUrl}}/v1/invoice_payments?invoice={{invoice}}
+Authorization: Bearer {{creatorKey}}
+Stripe-Version: {{version}}
