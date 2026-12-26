@@ -240,7 +240,12 @@ describe('platform · subscriptions', () => {
     const echo = razorpayWebhook(RZP_SECRET, 'payment.captured', { payment: { id: providerPaymentId, order_id: 'order_of_the_subscription', amount: 50000, currency: 'INR', notes: { folio_ref: `fs:${sub.id}` } } });
     await toPlatform('razorpay', echo);
     expect(await platformLedger({ platformSubscriptionId: sub.id })).toHaveLength(2);
-    expect((await prisma.platformProviderEvent.findFirstOrThrow({ where: { providerEventId: echo.headers['x-razorpay-event-id'] } })).note).toContain(`payment of subscription ${sub.id}`);
+    const declined = razorpayWebhook(RZP_SECRET, 'payment.failed', { payment: { id: pay(), order_id: 'order_of_the_subscription', notes: { folio_ref: `fs:${sub.id}` } } });
+    await toPlatform('razorpay', declined);
+    const noteOf = async (w: SignedWebhook) => (await prisma.platformProviderEvent.findFirstOrThrow({ where: { providerEventId: w.headers['x-razorpay-event-id'] } })).note;
+    expect(await noteOf(echo)).toContain('recorded by its own event');
+    expect(await noteOf(declined)).toContain('failed');
+    expect((await platformSub(sub.id)).status).toBe('active');
 
     await expect(subscribe(plan.id, projectId)).rejects.toThrow('already has');
 

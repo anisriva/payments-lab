@@ -229,7 +229,11 @@ export class PaymentEngine<O extends OrderRecord, S extends SubscriptionRecord> 
 
   private async applyOrderEvent(event: NormalizedEvent, connectionId?: string): Promise<string> {
     // Razorpay sends plain payment events next to subscription.charged, which is the one that records the money
-    if (event.reference?.kind === `${this.audience.flow}_subscription`) return `payment of subscription ${event.reference.id}; recorded by its own event`;
+    if (event.reference?.kind === `${this.audience.flow}_subscription`) {
+      return event.type === 'payment.succeeded'
+        ? `payment of subscription ${event.reference.id}; recorded by its own event`
+        : `payment attempt for subscription ${event.reference.id} failed`;
+    }
     // Our own reference first; the provider's id is the fallback
     const order = event.reference?.kind === `${this.audience.flow}_order`
       ? await this.stores.orders.findById(event.reference.id)
